@@ -50,8 +50,8 @@ struct CartViewModelTests {
         let scanner = FakeScannerService(outcome: .code("8992775311011"))
         let model = makeModel(wiring, scanner: scanner)
 
-        #expect(await model.scan() == .added)
-        #expect(await model.scan() == .added)
+        #expect(model.handle(code: "8992775311011") == .added)
+        #expect(model.handle(code: "8992775311011") == .added)
 
         #expect(model.lines.count == 1)
         #expect(model.lines[0].qty == 2)
@@ -66,7 +66,7 @@ struct CartViewModelTests {
                             barcode: "8992775311011", stockQty: 24)
         let model = makeModel(wiring, scanner: FakeScannerService(outcome: .code("8992775311011")))
 
-        for _ in 0..<5 { _ = await model.scan() }
+        for _ in 0..<5 { _ = model.handle(code: "8992775311011") }
 
         #expect(model.lines.count == 1)
         #expect(model.lines[0].qty == 5)
@@ -83,9 +83,8 @@ struct CartViewModelTests {
         let scanner = FakeScannerService(outcome: .code("8992775311011"))
         let model = makeModel(wiring, scanner: scanner)
 
-        _ = await model.scan()
-        scanner.outcome = .code("8992772000108")
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
+        _ = model.handle(code: "8992772000108")
 
         #expect(model.lines.map(\.name)
                 == ["Teh Botol Sosro 350ml", "Chitato Sapi Panggang 68g"])
@@ -101,10 +100,9 @@ struct CartViewModelTests {
                             barcode: "8992775311011", stockQty: 24)
         let scanner = FakeScannerService(outcome: .code("8992775311011"))
         let model = makeModel(wiring, scanner: scanner)
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
 
-        scanner.outcome = .code("9999999999999")
-        #expect(await model.scan() == .unknown)
+        #expect(model.handle(code: "9999999999999") == .unknown)
 
         #expect(model.unknownBarcode == "9999999999999")
         #expect(model.lines.count == 1)                 // untouched
@@ -112,43 +110,133 @@ struct CartViewModelTests {
         #expect(model.errorMessage == nil)              // a banner, not an error
 
         // 04 §3.5: the operator can keep scanning other items.
-        scanner.outcome = .code("8992775311011")
-        #expect(await model.scan() == .added)
+        #expect(model.handle(code: "8992775311011") == .added)
         #expect(model.unknownBarcode == nil)
         #expect(model.lines[0].qty == 2)
     }
 
-    @Test("04 §8: taking 'Tambah Produk Baru' discards the cart, which the banner warns about")
-    func test_addProductForUnknownBarcodeDiscardsTheCart() async throws {
+    @Test("04 §8: a product created mid-sale joins the cart, which is kept")
+    func test_productCreatedMidSaleJoinsTheCart() throws {
         let wiring = try TestContainer.sale()
         _ = try makeProduct(wiring, name: "Chitato Sapi Panggang 68g", priceRp: 12_000,
                             barcode: "8992775311011", stockQty: 24)
-        let scanner = FakeScannerService(outcome: .code("8992775311011"))
-        let model = makeModel(wiring, scanner: scanner)
-        _ = await model.scan()
-        scanner.outcome = .code("9999999999999")
-        _ = await model.scan()
+        let model = makeModel(wiring, scanner: FakeScannerService(outcome: .cancelled))
+        model.handle(code: "8992775311011")
+        model.handle(code: "9999999999999")
 
-        #expect(model.addProductForUnknownBarcode() == .newProduct(barcode: "9999999999999"))
-        #expect(model.isEmpty)
+        let created = try makeProduct(wiring, name: "Kopi", priceRp: 3_000,
+                                      barcode: "9999999999999", stockQty: 5)
+        model.addCreated(created)
+
         #expect(model.unknownBarcode == nil)
-        #expect(model.addProductForUnknownBarcode() == nil)
+        #expect(model.lines.map(\.name) == ["Kopi", "Chitato Sapi Panggang 68g"])
+        #expect(model.totalRp == 15_000)
     }
 
-    @Test("a cancelled scan changes nothing; an unavailable camera reports itself")
-    func test_cancelledAndFailedScans() async throws {
+    @Test("01 §8: the camera opens only once it is usable, and says so when it is not")
+    func test_scannerOpensOnlyWhenAvailable() async throws {
         let wiring = try TestContainer.sale()
-        let scanner = FakeScannerService(outcome: .cancelled)
+        let scanner = FakeScannerService(outcome: .unavailable)
         let model = makeModel(wiring, scanner: scanner)
 
-        #expect(await model.scan() == .cancelled)
-        #expect(model.isEmpty)
+        await model.openScanner()
+        #expect(!model.isScannerOpen)
+        #expect(model.errorMessage == POSError.scannerUnavailable.message)
+
+        scanner.outcome = .cancelled
+        await model.openScanner()
+        #expect(model.isScannerOpen)
         #expect(model.errorMessage == nil)
 
-        scanner.outcome = .unavailable
-        #expect(await model.scan() == .failed)
+        model.scannerBecameUnavailable()
+        #expect(!model.isScannerOpen)
         #expect(model.errorMessage == POSError.scannerUnavailable.message)
-        #expect(model.isEmpty)
+    }
+
+    @Test("R-03-3: a product with no barcode can be sold")
+    func test_R0303_barcodelessProductSells() throws {
+        let wiring = try TestContainer.sale()
+        let gorengan = try wiring.catalogue.create(name: "Gorengan (per pcs)", priceRp: 2_000,
+                                                   barcode: nil, supplier: nil)
+        let model = makeModel(wiring, scanner: FakeScannerService(outcome: .unavailable))
+        let picker = ProductPickerViewModel(catalogue: wiring.catalogue)
+
+        picker.query = "goreng"
+        picker.load()
+        let found = try #require(picker.products.first)
+        model.add(found)
+        model.add(found)
+
+        #expect(model.qty(of: gorengan.id) == 2)
+        #expect(model.tender(method: .cash, cashReceivedRp: 4_000))
+        #expect(gorengan.stockQty == -2)
+    }
+
+    @Test("04 §10: every add buzzes, a repeat included; a removal does not")
+    func test_hapticsFollowAddsOnly() throws {
+        let wiring = try TestContainer.sale()
+        let chitato = try makeProduct(wiring, name: "Chitato Sapi Panggang 68g",
+                                      priceRp: 12_000, barcode: "8992775311011", stockQty: 24)
+        let model = makeModel(wiring, scanner: FakeScannerService(outcome: .cancelled))
+
+        model.handle(code: "8992775311011")
+        model.handle(code: "8992775311011")
+        #expect(model.addCount == 2)
+
+        model.remove(productID: chitato.id)
+        #expect(model.addCount == 2)
+
+        model.handle(code: "9999999999999")
+        model.handle(code: "9999999999999")
+        #expect(model.unknownCount == 2)
+    }
+
+    @Test("R-04-6: selling more than the shelf holds warns on that line")
+    func test_R0406_warnsWhenQtyExceedsStock() throws {
+        let wiring = try TestContainer.sale()
+        let teh = try makeProduct(wiring, name: "Teh Botol Sosro 350ml", priceRp: 5_000,
+                                  barcode: "8992772000108", stockQty: 2)
+        let model = makeModel(wiring, scanner: FakeScannerService(outcome: .cancelled))
+        model.add(teh)
+
+        model.setQty(2, for: teh.id)
+        #expect(model.stockWarning(for: model.lines[0]) == nil)
+        model.setQty(3, for: teh.id)
+        #expect(model.stockWarning(for: model.lines[0]) == "Stok tinggal 2")
+        #expect(model.canTender)
+    }
+
+    @Test("04 §3.6: change due waits for the operator; nothing due clears itself")
+    func test_successWaitsWhileChangeIsDue() throws {
+        let wiring = try TestContainer.sale()
+        let teh = try makeProduct(wiring, name: "Teh Botol Sosro 350ml", priceRp: 5_000,
+                                  barcode: "8992772000108", stockQty: 12)
+        let model = makeModel(wiring, scanner: FakeScannerService(outcome: .cancelled))
+
+        model.add(teh)
+        #expect(model.tender(method: .cash, cashReceivedRp: 10_000))
+        #expect(!model.successDismissesItself)
+
+        model.add(teh)
+        #expect(model.tender(method: .cash, cashReceivedRp: 5_000))
+        #expect(model.successDismissesItself)
+
+        model.add(teh)
+        #expect(model.tender(method: .qris, cashReceivedRp: nil))
+        #expect(model.successDismissesItself)
+    }
+
+    @Test("discarding the cart forgets the customer, who would otherwise follow the next sale")
+    func test_discardDetachesTheCustomer() async throws {
+        let wiring = try TestContainer.sale()
+        let contacts = FakeContactService(pick: .contact(ContactRef(id: "A", name: "Ibu Sari")))
+        let model = makeModel(wiring, scanner: FakeScannerService(outcome: .cancelled),
+                              contacts: contacts)
+        await model.customerField.pick()
+
+        model.discard()
+
+        #expect(model.customerField.ref == nil)
     }
 
     // MARK: - R-04-16 — quantity
@@ -160,7 +248,7 @@ struct CartViewModelTests {
                                       priceRp: 12_000, barcode: "8992775311011",
                                       stockQty: 24)
         let model = makeModel(wiring, scanner: FakeScannerService(outcome: .code("8992775311011")))
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
 
         model.setQty(3, for: chitato.id)
         #expect(model.lines[0].qty == 3)
@@ -180,7 +268,7 @@ struct CartViewModelTests {
         let model = makeModel(wiring, scanner: FakeScannerService(outcome: .code("8992775311011")))
 
         #expect(!model.canTender)
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
         #expect(model.canTender)
 
         model.remove(productID: chitato.id)
@@ -201,9 +289,8 @@ struct CartViewModelTests {
         let scanner = FakeScannerService(outcome: .code("9990000000001"))
         let model = makeModel(wiring, scanner: scanner)
 
-        _ = await model.scan()
-        scanner.outcome = .code("8992775311011")
-        _ = await model.scan()
+        _ = model.handle(code: "9990000000001")
+        _ = model.handle(code: "8992775311011")
 
         #expect(model.isOutOfStock(productID: gorengan.id))
         #expect(!model.isOutOfStock(productID: chitato.id))
@@ -221,8 +308,8 @@ struct CartViewModelTests {
         _ = try makeProduct(wiring, name: "Chitato Sapi Panggang 68g", priceRp: 12_000,
                             barcode: "8992775311011", stockQty: 24)
         let model = makeModel(wiring, scanner: FakeScannerService(outcome: .code("8992775311011")))
-        _ = await model.scan()
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
+        _ = model.handle(code: "8992775311011")
 
         let started = Date()
         #expect(model.tender(method: .cash, cashReceivedRp: 50_000))
@@ -247,8 +334,8 @@ struct CartViewModelTests {
         _ = try makeProduct(wiring, name: "Chitato Sapi Panggang 68g", priceRp: 12_000,
                             barcode: "8992775311011", stockQty: 24)
         let model = makeModel(wiring, scanner: FakeScannerService(outcome: .code("8992775311011")))
-        _ = await model.scan()
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
+        _ = model.handle(code: "8992775311011")
 
         // Cash below the total: the service-level guard behind a disabled
         // button (R-04-8).
@@ -274,7 +361,7 @@ struct CartViewModelTests {
                               scanner: FakeScannerService(outcome: .code("8992775311011")),
                               contacts: contacts)
 
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
         await model.customerField.pick()
         #expect(model.customerField.ref == ibuSari)
 
@@ -292,8 +379,8 @@ struct CartViewModelTests {
         _ = try makeProduct(wiring, name: "Chitato Sapi Panggang 68g", priceRp: 12_000,
                             barcode: "8992775311011", stockQty: 24)
         let model = makeModel(wiring, scanner: FakeScannerService(outcome: .code("8992775311011")))
-        _ = await model.scan()
-        _ = await model.scan()
+        _ = model.handle(code: "8992775311011")
+        _ = model.handle(code: "8992775311011")
 
         model.discard()
 

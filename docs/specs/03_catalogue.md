@@ -32,20 +32,23 @@ Single operator. Everything in this module is available to them.
 2. `ScannerService.scan()` returns a code, or `nil` (cancelled → stop, no state change).
 3. `ProductRepository.findBy(barcode:)`, ignoring soft-deleted rows.
 4. **Found** → push that product's detail screen. Stop.
-5. **Not found** → push the new-product form with `barcode` prefilled and locked.
+5. **Not found** → present the new-product form as a sheet with `barcode` prefilled and locked.
 6. If `BarcodeKind.of(code) == .internalCode`, show the R-03-8 warning inline **above** the form. The operator may proceed anyway.
 7. Operator enters name and price, optionally picks a supplier via `ContactField`.
 8. Save → `CatalogueService.create(...)` re-checks the barcode inside the same call (R-03-2), inserts, and returns the product.
-9. New products start at `stockQty = 0` with **no** movement written. Zero stock is the absence of movements, not a movement of zero.
+9. The form takes an optional **Stok awal**. Above zero it writes one `.opening` movement in the same `save()` as the product; blank or zero writes **no** movement. Zero stock is the absence of movements, not a movement of zero.
+10. **Simpan & Scan Lagi** saves and reopens the scanner, so filling a catalogue never returns to the list.
+
+**Add without a barcode (Operator)** — Produk → **+** → the same form, "Tanpa barcode" (R-03-3).
 
 **Add stock (Operator)**
-1. Product detail → "Tambah Stok" → number pad, default 1.
+1. Product detail → "Tambah Stok" → number pad, **empty**. A prefilled 1 turns a typed 24 into 124.
 2. Confirm → `StockService.record(product:delta:+n, reason: .restock)`.
 3. Movement is inserted and `stockQty` is incremented **in the same transaction** (R-03-11).
 
 **Adjust stock (Operator)**
 1. Product detail → "Koreksi Stok".
-2. Operator enters the **actual counted quantity**, not a delta, plus a reason: `Kedaluwarsa` / `Hilang` / `Salah hitung`.
+2. Operator enters the **actual counted quantity**, not a delta, plus a reason: `Kedaluwarsa` / `Hilang` / `Salah hitung`. Neither is prefilled: a default reason is the one careless saves record.
 3. Service computes `delta = counted − stockQty` and records it as `.adjustment` with the reason as `note`.
 4. `delta == 0` → no movement written, sheet dismisses. Recording a no-op pollutes the ledger.
 
@@ -129,7 +132,7 @@ enum StockReason: String, CaseIterable {
 ```swift
 protocol CatalogueServicing {
     func create(name: String, priceRp: Int, barcode: String?,
-                supplier: ContactRef?) throws -> Product
+                supplier: ContactRef?, openingQty: Int) throws -> Product
     func update(_ product: Product, name: String, priceRp: Int,
                 supplier: ContactRef?) throws
     func softDelete(_ product: Product) throws
@@ -206,6 +209,7 @@ carries, so they are fixed here:
 | `record` | `delta == 0` — §5 says never zero, and R-03-13 forbids a movement of zero | `"qty"` |
 | `record` | `reason.requiresSaleID != (saleID != nil)` (R-03-13) | `"reason"` |
 | `stage` | the same two conditions as `record` — it shares the body | `"qty"` / `"reason"` |
+| `create` | `openingQty < 0` | `"qty"` |
 | `adjust` | `countedQty < 0` — nobody counts a negative number off a shelf | `"qty"` |
 | `adjust` | `note` blank — a reasonless correction is unreadable a month later | `"reason"` |
 
@@ -215,23 +219,22 @@ the ledger did not know about lands (R-03-7).
 ## 10. UI notes
 
 **Produk (list)** — `Product` list, name-ascending, excludes deleted.
-Row: name · `Rp.format(priceRp)` · `stockQty` badge, red when ≤ 0.
-Top-right: a large **Scan** button. Search field filters by name; a blank
+Row: name · `Rp.format(priceRp)` · `Stok N`, red when ≤ 0, "Habis" at 0.
+Top-right: **+** and **Scan**. Top-left: a filter, `Semua Produk` / `Stok Habis`. The search field is always visible and filters by name; a blank
 query is not a filter but the unfiltered list, which is what clearing the
 field must show.
 Empty state: *"Belum ada produk. Scan barcode untuk mulai."* with the scan button repeated.
 
-**Product detail** — name, price, supplier via `ContactField`, current stock in large type,
+**Product detail** — name, price, supplier name, current stock in large type,
 red at or below zero to match the list badge. R-03-7 says *negative* is red and §10's badge
 says *≤ 0*; taken literally that makes `0` red on one screen and not the other, so both use
 `≤ 0` — which is also what D-05's "zero stock warns" asks for.
-The `ContactField` here is an editor, not a label: picking or detaching a supplier writes
-through `CatalogueServicing.update` immediately.
-Primary action **Tambah Stok**. Secondary **Koreksi Stok**.
+The supplier is read-only here and edited in **Ubah**, where it can be cancelled.
+Directly under the stock: primary **Tambah Stok**, secondary **Koreksi Stok**.
 Below: movement history, newest first, each row `±delta · reason · date`, sign-coloured.
-Menu: Edit · Hitung Ulang dari Riwayat · Hapus.
+Toolbar: **Ubah**. Menu: Hitung Ulang dari Riwayat · Hapus.
 
-**New / edit product form** — barcode (shown, locked, or "Tanpa barcode"), name, price (number pad, `id_ID` formatted live), supplier `ContactField`.
+**New / edit product form** — a sheet with Batal and Simpan, opening on the name field; Batal confirms if anything was typed. Barcode (shown, locked, or "Tanpa barcode"), name, price (number pad, `id_ID` formatted live), opening stock (new only), supplier `ContactField`.
 The R-03-8 warning appears as a yellow inline banner above the fields, never as a blocking alert.
 
 Formatting: money always via `Rp.format`. Dates as `d MMM, HH:mm` in `Asia/Jakarta`,

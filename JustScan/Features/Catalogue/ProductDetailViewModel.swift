@@ -22,7 +22,6 @@ final class ProductDetailViewModel {
     }
 
     let product: Product
-    let supplierField: ContactFieldViewModel
 
     private(set) var movements: [StockMovement] = []
     private(set) var errorMessage: String?
@@ -37,13 +36,10 @@ final class ProductDetailViewModel {
 
     init(product: Product,
          catalogue: CatalogueServicing,
-         stock: StockServicing,
-         contacts: ContactServicing) {
+         stock: StockServicing) {
         self.product = product
         self.catalogue = catalogue
         self.stock = stock
-        self.supplierField = ContactFieldViewModel(contacts: contacts,
-                                                   ref: product.supplier)
     }
 
     func load() {
@@ -76,17 +72,6 @@ final class ProductDetailViewModel {
             load()
         } catch {
             report(error)
-        }
-    }
-
-    /// Persists a supplier picked or detached on this screen. `ContactField` is
-    /// an editor, not a label (03 §10), so a change here has to land on both
-    /// columns of the product.
-    func saveSupplier() {
-        run(reload: false) {
-            try catalogue.update(product, name: product.name,
-                                 priceRp: product.priceRp,
-                                 supplier: supplierField.ref)
         }
     }
 

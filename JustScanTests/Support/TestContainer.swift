@@ -66,7 +66,7 @@ enum TestContainer {
             context,
             products,
             movements,
-            CatalogueService(products: products),
+            CatalogueService(products: products, stock: stock),
             stock,
             SaleService(sales: SwiftDataSaleRepository(context: context),
                         products: products,
@@ -86,13 +86,14 @@ enum TestContainer {
         stock: StockServicing
     ) {
         let wiring = try repositories()
+        let stock = StockService(products: wiring.products, movements: wiring.movements)
         return (
             wiring.container,
             wiring.context,
             wiring.products,
             wiring.movements,
-            CatalogueService(products: wiring.products),
-            StockService(products: wiring.products, movements: wiring.movements)
+            CatalogueService(products: wiring.products, stock: stock),
+            stock
         )
     }
 }

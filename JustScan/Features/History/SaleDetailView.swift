@@ -31,8 +31,8 @@ struct SaleDetailView: View {
 
     var body: some View {
         List {
-            if model.isVoided { voidBanner }
             headerSection
+            if model.isVoided { voidBanner }
             linesSection
             paymentSection
             if let customer = model.customer { customerSection(customer) }
@@ -82,11 +82,22 @@ struct SaleDetailView: View {
 
     private var headerSection: some View {
         Section {
-            LabeledContent("Nomor") {
-                Text(model.sale.number).monospacedDigit()
+            VStack(spacing: 4) {
+                Text(Rp.format(model.sale.totalRp))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .monospacedDigit()
+                    .strikethrough(model.isVoided)
+                    .foregroundStyle(model.isVoided ? Color.secondary : Color.primary)
+                Text(JakartaDay.fullDateTime(model.sale.createdAt))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-            LabeledContent("Waktu", value: JakartaDay.fullDateTime(model.sale.createdAt))
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
         }
+        .listRowBackground(Color.clear)
     }
 
     private var linesSection: some View {
@@ -98,6 +109,7 @@ struct SaleDetailView: View {
             LabeledContent("Total") {
                 Text(Rp.format(model.sale.totalRp))
                     .font(.headline)
+                    .foregroundStyle(Color.primary)
                     .monospacedDigit()
             }
         }
@@ -105,9 +117,7 @@ struct SaleDetailView: View {
 
     private var paymentSection: some View {
         Section("Pembayaran") {
-            LabeledContent("Metode") {
-                Label(model.sale.method.label, systemImage: model.sale.method.icon)
-            }
+            LabeledContent("Metode", value: model.sale.method.label)
 
             // Cash only. For QRIS both figures are nil meaning "not applicable",
             // which is not the same as zero (R-04-10, D-08).
@@ -136,14 +146,8 @@ struct SaleDetailView: View {
 
     private var voidSection: some View {
         Section {
-            Button(role: .destructive) {
-                isVoiding = true
-            } label: {
-                Label("Batalkan", systemImage: "arrow.uturn.backward")
-                    .frame(maxWidth: .infinity)
-            }
-        } footer: {
-            Text("Stok dikembalikan dan transaksi tidak dihitung lagi. Nomor transaksi tetap disimpan.")
+            Button("Batalkan Transaksi", role: .destructive) { isVoiding = true }
+                .frame(maxWidth: .infinity)
         }
     }
 }

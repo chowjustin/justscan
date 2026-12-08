@@ -2,7 +2,10 @@
 //  SaleRow.swift
 //  JustScan
 //
-//  One history line: `number · HH:mm · payment icon · totalRp` (05 §10).
+//  One history line: what was sold, then payment icon, time and the day's
+//  sequence number, with the total trailing (05 §10). It leads with the goods
+//  because that is how the operator remembers a sale; nobody looks for
+//  "20260821-002".
 //
 //  A voided sale is struck through and dropped to the secondary colour. It is
 //  never removed — it is in no total, and it is always still listed (R-05-2).
@@ -20,23 +23,27 @@ struct SaleRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sale.number)
-                    .monospacedDigit()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(SaleHeadline.title(for: sale))
+                    .lineLimit(2)
                     .strikethrough(isVoided)
-                Text(JakartaDay.time(sale.createdAt))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    Image(systemName: sale.method.icon)
+                    Text("\(JakartaDay.time(sale.createdAt)) · #\(SaleHeadline.sequence(of: sale))")
+                        .monospacedDigit()
+                    if isVoided {
+                        Text("Dibatalkan").foregroundStyle(.red)
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
 
-            Image(systemName: sale.method.icon)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
             Text(Rp.format(sale.totalRp))
-                .font(.headline)
+                .fontWeight(.semibold)
                 .monospacedDigit()
                 .strikethrough(isVoided)
         }
@@ -47,7 +54,7 @@ struct SaleRow: View {
     }
 
     private var accessibilityLabel: String {
-        let base = "\(sale.number), \(JakartaDay.time(sale.createdAt)), "
+        let base = "\(SaleHeadline.title(for: sale)), \(JakartaDay.time(sale.createdAt)), "
             + "\(sale.method.label), \(Rp.format(sale.totalRp))"
         return isVoided ? base + ", dibatalkan" : base
     }

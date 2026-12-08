@@ -28,7 +28,7 @@ extension POSError {
         case .contactAccessDenied:
             return "Akses kontak ditolak. Aktifkan di Pengaturan."
         case .scannerUnavailable:
-            return "Kamera tidak bisa dipakai. Aktifkan izin kamera di Pengaturan."
+            return "Kamera tidak bisa dipakai. Aktifkan izin kamera di Pengaturan, atau cari produk lewat namanya."
         case .persistenceFailed:
             return "Gagal menyimpan data. Coba lagi."
         }

@@ -57,7 +57,7 @@ final class AppContainer {
         self.saleRecords = saleRecords
 
         let stock = StockService(products: products, movements: stockMovements)
-        self.catalogue = CatalogueService(products: products)
+        self.catalogue = CatalogueService(products: products, stock: stock)
         self.stock = stock
         self.sales = SaleService(sales: saleRecords, products: products, stock: stock)
     }

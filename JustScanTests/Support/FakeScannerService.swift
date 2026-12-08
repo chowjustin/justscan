@@ -23,6 +23,10 @@ final class FakeScannerService: ScannerServicing, @unchecked Sendable {
         self.outcome = outcome
     }
 
+    func prepare() async throws {
+        if case .unavailable = outcome { throw POSError.scannerUnavailable }
+    }
+
     func scan() async throws -> String? {
         scanCount += 1
         switch outcome {

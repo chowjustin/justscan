@@ -115,11 +115,11 @@ None exported. Consumes module 04's surface only.
 |---|---|
 | Segmented control | `Hari Ini · Kemarin · Semua` |
 | Summary card | Total in large type. Below: `N transaksi` · `Tunai Rp x` · `QRIS Rp y`. If any voids: `N dibatalkan` in secondary colour. |
-| List row | `number` · time `HH:mm` · payment icon (`banknote` / `qrcode`) · `totalRp` right-aligned. Voided: struck through, secondary colour. |
+| List row | What was sold, from snapshots ("Aqua 600ml +2 lainnya") · payment icon (`banknote` / `qrcode`) · time `HH:mm` · `#NNN` · `totalRp` right-aligned. Voided: struck through, secondary colour, "Dibatalkan". |
 | Grouping (`Semua` only) | Section header per Jakarta day with the day's subtotal |
 | Empty | "Belum ada transaksi hari ini" |
 
-**Sale detail** — number and full timestamp at the top; lines as `name · qty × unitPrice · lineTotal`; total; payment method; cash received and change for cash sales only; customer if present. Voided sales get a destructive-tinted banner with reason and time, and no void button.
+**Sale detail** — number as the title, total and full timestamp at the top; lines as `name · qty × unitPrice · lineTotal`; total; payment method; cash received and change for cash sales only; customer if present. Voided sales get a destructive-tinted banner with reason and time, and no void button.
 
 Formatting: money through `Rp.format`. Times as `HH:mm`, dates as `d MMM yyyy`, both `Asia/Jakarta`, `id_ID`. All three formatters live on `JakartaDay` — `time(_:)`, `longDate(_:)`, `fullDateTime(_:)` — because a formatter that forgets its `timeZone` is the exact bug that type exists to prevent.
 

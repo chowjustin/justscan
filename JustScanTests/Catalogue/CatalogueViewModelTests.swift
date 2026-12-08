@@ -264,8 +264,7 @@ struct CatalogueViewModelTests {
                                                   priceRp: 12_000, barcode: nil, supplier: nil)
         let model = ProductDetailViewModel(product: product,
                                            catalogue: wiring.catalogue,
-                                           stock: wiring.stock,
-                                           contacts: FakeContactService())
+                                           stock: wiring.stock)
         model.load()
         #expect(model.movements.isEmpty)
 
@@ -295,8 +294,7 @@ struct CatalogueViewModelTests {
 
         let model = ProductDetailViewModel(product: product,
                                            catalogue: wiring.catalogue,
-                                           stock: wiring.stock,
-                                           contacts: FakeContactService())
+                                           stock: wiring.stock)
         model.recompute()
 
         #expect(model.recomputeResult == .init(before: 99, after: 24))
@@ -310,8 +308,7 @@ struct CatalogueViewModelTests {
                                                   barcode: nil, supplier: nil)
         let model = ProductDetailViewModel(product: product,
                                            catalogue: wiring.catalogue,
-                                           stock: wiring.stock,
-                                           contacts: FakeContactService())
+                                           stock: wiring.stock)
 
         model.adjust(countedQty: 0, note: "Salah hitung")
 
@@ -326,8 +323,7 @@ struct CatalogueViewModelTests {
                                                   barcode: "8886008101053", supplier: nil)
         let model = ProductDetailViewModel(product: product,
                                            catalogue: wiring.catalogue,
-                                           stock: wiring.stock,
-                                           contacts: FakeContactService())
+                                           stock: wiring.stock)
 
         model.delete()
 
@@ -337,21 +333,55 @@ struct CatalogueViewModelTests {
         #expect(model.errorMessage == nil)
     }
 
-    @Test("Detaching a supplier on the detail screen clears both columns")
-    func test_detailPersistsASupplierChange() throws {
+    @Test("Detaching a supplier in the edit form clears both columns")
+    func test_editFormDetachesTheSupplier() throws {
         let wiring = try TestContainer.catalogue()
         let budi = ContactRef(id: "ABC-123", name: "Toko Grosir Budi")
         let product = try wiring.catalogue.create(name: "Chitato Sapi Panggang 68g",
                                                   priceRp: 12_000, barcode: nil, supplier: budi)
-        let model = ProductDetailViewModel(product: product,
-                                           catalogue: wiring.catalogue,
-                                           stock: wiring.stock,
-                                           contacts: FakeContactService())
+        let form = ProductFormViewModel(mode: .edit(product), catalogue: wiring.catalogue,
+                                        contacts: FakeContactService())
+        #expect(!form.hasChanges)
 
-        model.supplierField.detach()
-        model.saveSupplier()
+        form.supplierField.detach()
+        #expect(form.hasChanges)
+        #expect(product.supplier == budi)       // nothing is written until Simpan
 
+        _ = form.save()
         #expect(product.supplierContactID == nil)
         #expect(product.supplierName == nil)
+    }
+
+    @Test("The form carries opening stock through, for a new product only")
+    func test_formCarriesOpeningStock() throws {
+        let wiring = try TestContainer.catalogue()
+        let form = ProductFormViewModel(mode: .create(barcode: nil), catalogue: wiring.catalogue,
+                                        contacts: FakeContactService())
+        form.name = "Aqua 600ml"
+        form.priceRp = 4_000
+        form.openingQty = 24
+
+        let saved = try #require(form.save())
+        #expect(saved.stockQty == 24)
+        #expect(!ProductFormViewModel(mode: .edit(saved), catalogue: wiring.catalogue,
+                                      contacts: FakeContactService()).isNew)
+    }
+
+    @Test("The stock filter shows what has run out, and an empty result is not an empty catalogue")
+    func test_outOfStockFilter() throws {
+        let wiring = try TestContainer.catalogue()
+        _ = try wiring.catalogue.create(name: "Aqua 600ml", priceRp: 4_000, barcode: nil,
+                                        supplier: nil, openingQty: 24)
+        let model = ProductListViewModel(catalogue: wiring.catalogue,
+                                         scanner: FakeScannerService(outcome: .cancelled))
+        model.filter = .outOfStock
+        model.load()
+        #expect(model.products.isEmpty)
+        #expect(!model.isEmpty)
+
+        _ = try wiring.catalogue.create(name: "Gorengan", priceRp: 2_000, barcode: nil,
+                                        supplier: nil)
+        model.load()
+        #expect(model.products.map(\.name) == ["Gorengan"])
     }
 }

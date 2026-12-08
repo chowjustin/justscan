@@ -12,22 +12,25 @@
 import SwiftUI
 
 struct ProductDetailView: View {
+    private let container: AppContainer
     @State private var model: ProductDetailViewModel
     @Binding private var path: [ProductListViewModel.Route]
 
     @State private var isAddingStock = false
     @State private var isAdjusting = false
+    @State private var isEditing = false
+    @ScaledMetric(relativeTo: .largeTitle) private var stockSize: CGFloat = 64
     @State private var isConfirmingDelete = false
 
     init(product: Product,
          container: AppContainer,
          path: Binding<[ProductListViewModel.Route]>) {
         _path = path
+        self.container = container
         _model = State(
             initialValue: ProductDetailViewModel(product: product,
                                                  catalogue: container.catalogue,
-                                                 stock: container.stock,
-                                                 contacts: container.contacts)
+                                                 stock: container.stock)
         )
     }
 
@@ -35,17 +38,25 @@ struct ProductDetailView: View {
         List {
             stockSection
             detailSection
-            actionsSection
             ledgerSection
         }
-        .navigationTitle(model.product.name)
+        .navigationTitle("Detail Produk")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Ubah") { isEditing = true }
+                menu
+            }
+        }
         .onAppear { model.load() }
-        .onChange(of: model.supplierField.ref) { model.saveSupplier() }
         .onChange(of: model.isDeleted) { if model.isDeleted { path.removeLast() } }
+        .sheet(isPresented: $isEditing) {
+            ProductFormView(mode: .edit(model.product), container: container,
+                            onSaved: { _, _ in }, onShowExisting: { _ in })
+        }
         .sheet(isPresented: $isAddingStock) {
-            AddStockSheet(productName: model.product.name) { model.addStock($0) }
+            AddStockSheet(productName: model.product.name,
+                          currentQty: model.product.stockQty) { model.addStock($0) }
         }
         .sheet(isPresented: $isAdjusting) {
             AdjustStockSheet(productName: model.product.name,
@@ -69,64 +80,68 @@ struct ProductDetailView: View {
         } message: {
             Text(recomputeMessage)
         }
-        .alert("Terjadi kesalahan", isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.dismissError() } })
-        ) {
-            Button("Tutup", role: .cancel) { model.dismissError() }
-        } message: {
-            Text(model.errorMessage ?? "")
-        }
+        .errorAlert("Terjadi kesalahan", message: model.errorMessage,
+                    onDismiss: model.dismissError)
     }
 
+    /// The quantity, and directly under it the two things that change it.
     private var stockSection: some View {
         Section {
-            VStack(spacing: 4) {
-                Text("\(model.product.stockQty)")
-                    .font(.system(size: 64, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(model.product.stockQty <= 0 ? Color.red : Color.primary)
-                    .minimumScaleFactor(0.5)
-                Text("Stok saat ini")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 16) {
+                VStack(spacing: 4) {
+                    Text(model.product.name)
+                        .font(.title3.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    Text("\(model.product.stockQty)")
+                        .font(.system(size: stockSize, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(model.product.stockQty <= 0 ? Color.red : Color.primary)
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: model.product.stockQty)
+                    Text("Stok saat ini")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { stockButtons }
+                    VStack(spacing: 10) { stockButtons }
+                }
+                .controlSize(.large)
+                .buttonBorderShape(.capsule)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .accessibilityElement(children: .combine)
         }
     }
 
+    @ViewBuilder
+    private var stockButtons: some View {
+        Button { isAddingStock = true } label: {
+            Text("Tambah Stok").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+
+        Button { isAdjusting = true } label: {
+            Text("Koreksi Stok").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    /// Read-only. Changing any of it is Ubah, where it can be cancelled — a
+    /// stray tap here must not detach a supplier.
     private var detailSection: some View {
         Section("Detail") {
             LabeledContent("Harga", value: Rp.format(model.product.priceRp))
-            LabeledContent("Barcode") {
-                Text(model.product.barcode ?? "Tanpa barcode")
-                    .foregroundStyle(model.product.barcode == nil ? .secondary : .primary)
-                    .monospacedDigit()
+            LabeledContent("Barcode", value: model.product.barcode ?? "Tanpa barcode")
+            if let supplier = model.product.supplier {
+                LabeledContent("Supplier", value: supplier.name)
             }
-            ContactField(label: "Supplier", viewModel: model.supplierField)
         }
-    }
-
-    private var actionsSection: some View {
-        Section {
-            Button {
-                isAddingStock = true
-            } label: {
-                Label("Tambah Stok", systemImage: "plus.circle.fill")
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-
-            Button {
-                isAdjusting = true
-            } label: {
-                Label("Koreksi Stok", systemImage: "slider.horizontal.3")
-            }
-            .frame(maxWidth: .infinity)
-        }
+        .monospacedDigit()
     }
 
     @ViewBuilder
@@ -149,12 +164,6 @@ struct ProductDetailView: View {
     private var menu: some View {
         Menu {
             Button {
-                path.append(.edit(model.product))
-            } label: {
-                Label("Ubah", systemImage: "pencil")
-            }
-
-            Button {
                 model.recompute()
             } label: {
                 Label("Hitung Ulang dari Riwayat", systemImage: "arrow.triangle.2.circlepath")
@@ -168,7 +177,7 @@ struct ProductDetailView: View {
                 Label("Hapus", systemImage: "trash")
             }
         } label: {
-            Label("Menu", systemImage: "ellipsis.circle")
+            Label("Menu", systemImage: "ellipsis")
         }
     }
 

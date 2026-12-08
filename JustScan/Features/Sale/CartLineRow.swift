@@ -2,53 +2,66 @@
 //  CartLineRow.swift
 //  JustScan
 //
-//  One cart line: name, `qty × unitPrice`, and the line total right-aligned
-//  (04 §10). Money renders through `Rp.format` and nowhere else.
+//  One cart line: name and line total, then `qty × unitPrice` with a stepper
+//  (04 §10). The quantity changes in place; tapping the figure opens a number
+//  pad for the customer who wants forty. Zero removes the line (R-04-16).
 //
 
 import SwiftUI
 
 struct CartLineRow: View {
+    static let maxQty = 9_999
+
     let line: DraftLine
-    let isOutOfStock: Bool
+    let stockWarning: String?
+    let onQty: (Int) -> Void
+    let onEditQty: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 8) {
+            heading {
                 Text(line.name)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 12) }
+                Text(Rp.format(line.lineTotalRp))
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            .accessibilityElement(children: .combine)
 
-                HStack(spacing: 6) {
+            Stepper(value: Binding(get: { line.qty }, set: onQty), in: 0...Self.maxQty) {
+                Button(action: onEditQty) {
                     Text("\(line.qty) × \(Rp.format(line.unitPriceRp))")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
                         .monospacedDigit()
-
-                    if isOutOfStock {
-                        OutOfStockChip()
-                    }
                 }
+                .buttonStyle(.borderless)
+                .accessibilityHint("Ketik jumlah")
             }
 
-            Spacer(minLength: 12)
-
-            Text(Rp.format(line.lineTotalRp))
-                .font(.body.weight(.semibold))
-                .monospacedDigit()
+            if let stockWarning {
+                // A warning, never a block. The sale always proceeds
+                // (R-04-6, D-05).
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .accessibilityHidden(true)
+                    Text(stockWarning)
+                }
+                .font(.footnote)
+                .foregroundStyle(.red)
+            }
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
-}
 
-/// A warning, never a block. The sale always proceeds (R-04-6, D-05).
-private struct OutOfStockChip: View {
-    var body: some View {
-        Text("Stok habis")
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.red.opacity(0.15), in: Capsule())
-            .foregroundStyle(.red)
+    private func heading(@ViewBuilder content: () -> some View) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0))
+        return layout(content)
     }
 }
 
@@ -58,12 +71,12 @@ private struct OutOfStockChip: View {
         CartLineRow(
             line: DraftLine(productID: UUID(), name: "Chitato Sapi Panggang 68g",
                             unitPriceRp: 12_000, qty: 2),
-            isOutOfStock: false
+            stockWarning: nil, onQty: { _ in }, onEditQty: {}
         )
         CartLineRow(
             line: DraftLine(productID: UUID(), name: "Teh Botol Sosro 350ml",
                             unitPriceRp: 5_000, qty: 3),
-            isOutOfStock: true
+            stockWarning: "Stok tinggal 2", onQty: { _ in }, onEditQty: {}
         )
     }
 }

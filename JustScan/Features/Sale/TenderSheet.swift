@@ -2,8 +2,9 @@
 //  TenderSheet.swift
 //  JustScan
 //
-//  Total, `Tunai | QRIS`, cash entry with quick-pick chips, confirm (04 §10).
-//  The one modal permitted to block scanning, and the only one.
+//  Total, `Tunai | QRIS`, the notes a customer is likely to hand over as large
+//  tiles, and one confirm button in thumb reach that names the amount it will
+//  record (04 §10).
 //
 //  Every number on this sheet comes from `TenderViewModel`; the view does no
 //  arithmetic and formats money only through `Rp.format`.
@@ -19,6 +20,7 @@ struct TenderSheet: View {
     @State private var model: TenderViewModel
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isCashFocused: Bool
+    @ScaledMetric(relativeTo: .headline) private var tileMinWidth: CGFloat = 130
 
     init(totalRp: Int, onConfirm: @escaping (PaymentMethod, Int?) -> Void) {
         self.totalRp = totalRp
@@ -30,12 +32,19 @@ struct TenderSheet: View {
         NavigationStack {
             Form {
                 totalSection
-                methodSection
                 if model.method == .cash {
+                    tilesSection
                     cashSection
-                    quickPickSection
                 } else {
                     qrisSection
+                }
+            }
+            .contentMargins(.top, 0, for: .scrollContent)
+            .scrollDismissesKeyboard(.interactively)
+            .bottomActionBar {
+                VStack(spacing: 10) {
+                    if isCashFocused { balance.padding(.horizontal, 8) }
+                    confirmButton
                 }
             }
             .navigationTitle("Bayar")
@@ -46,99 +55,133 @@ struct TenderSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Batal", role: .cancel) { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Konfirmasi") {
-                        onConfirm(model.method, model.cashReceivedRp)
-                        dismiss()
-                    }
-                    .disabled(!model.canConfirm)
-                }
             }
+            .sensoryFeedback(.selection, trigger: model.cashText)
         }
     }
 
     private var totalSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Total")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text(Rp.format(totalRp))
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .monospacedDigit()
+            VStack(spacing: 16) {
+                VStack(spacing: 2) {
+                    Text("Total")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(Rp.format(totalRp))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+
+                Picker("Metode", selection: $model.method.animation(.snappy)) {
+                    Text("Tunai").tag(PaymentMethod.cash)
+                    Text("QRIS").tag(PaymentMethod.qris)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.large)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
         }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
     }
 
-    private var methodSection: some View {
+    private var tilesSection: some View {
         Section {
-            Picker("Metode", selection: $model.method) {
-                Text("Tunai").tag(PaymentMethod.cash)
-                Text("QRIS").tag(PaymentMethod.qris)
+            // Adaptive, so the tiles drop to one column at large type rather
+            // than breaking an amount across lines.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: tileMinWidth), spacing: 10)],
+                      spacing: 10) {
+                tile("Uang Pas", amountRp: totalRp) { model.selectExactAmount() }
+                ForEach(model.quickPicks, id: \.self) { amount in
+                    tile(Rp.format(amount), amountRp: amount) {
+                        model.select(amountRp: amount)
+                    }
+                }
             }
-            .pickerStyle(.segmented)
         }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+    }
+
+    private func tile(_ title: String, amountRp: Int,
+                      action: @escaping () -> Void) -> some View {
+        let isSelected = model.cashReceivedRp == amountRp
+        return Button {
+            isCashFocused = false
+            action()
+        } label: {
+            Text(title)
+                .font(.headline)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .background(isSelected ? AnyShapeStyle(.tint)
+                                       : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
+                            in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var cashSection: some View {
         Section {
-            TextField("Uang diterima", text: $model.cashText)
-                .keyboardType(.numberPad)
-                .font(.title2)
-                .monospacedDigit()
-                .focused($isCashFocused)
-
-            if let shortfallRp = model.shortfallRp {
-                // 04 §11: "Kurang Rp 4.000".
-                Label("Kurang \(Rp.format(shortfallRp))", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
-            } else if let changeRp = model.changeRp {
-                LabeledContent("Kembalian") {
-                    Text(Rp.format(changeRp))
-                        .font(.headline)
-                        .monospacedDigit()
-                }
+            LabeledContent("Uang diterima") {
+                RupiahField(prompt: "Rp 0", amountRp: $model.enteredRp)
+                    .multilineTextAlignment(.trailing)
+                    .font(.title3.weight(.semibold))
+                    .focused($isCashFocused)
             }
-        } header: {
-            Text("Uang diterima")
+
+            if !isCashFocused { balance }
         }
     }
 
-    private var quickPickSection: some View {
-        Section {
-            // A flexible grid rather than a row: the chips must stay tappable
-            // at XL Dynamic Type, which 04 §10 requires of this screen.
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
-                Button("Pas") { model.selectExactAmount() }
-                    .buttonStyle(.bordered)
-
-                ForEach(model.quickPicks, id: \.self) { amount in
-                    Button(Rp.format(amount)) { model.select(amountRp: amount) }
-                        .buttonStyle(.bordered)
-                        .monospacedDigit()
-                }
+    /// What is owed, either way. While typing it moves up beside the confirm
+    /// button, because the keyboard covers the row it normally sits in.
+    @ViewBuilder
+    private var balance: some View {
+        if let shortfallRp = model.visibleShortfallRp {
+            // 04 §11: "Kurang Rp 4.000".
+            LabeledContent("Kurang", value: Rp.format(shortfallRp))
+                .foregroundStyle(.red)
+        } else if let changeRp = model.changeRp {
+            LabeledContent("Kembalian") {
+                Text(Rp.format(changeRp))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .monospacedDigit()
             }
-            .padding(.vertical, 2)
-        } header: {
-            Text("Pilih cepat")
         }
     }
 
     private var qrisSection: some View {
+        // No amount entry: QRIS is exact by construction, and confirming means
+        // "I saw the payment succeed on the customer's phone" (04 §3, D-08).
         Section {
-            // No amount entry: QRIS is exact by construction, and confirming
-            // means "I saw the payment succeed on the customer's phone"
-            // (04 §3, D-08).
-            Label("Pelanggan membayar lewat QRIS di meja kasir.",
-                  systemImage: "qrcode")
-            Text("Konfirmasi berarti pembayaran sudah terlihat berhasil.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            Label("Minta pelanggan scan QRIS di meja kasir.", systemImage: "qrcode")
+            Label("Pastikan pembayaran sudah berhasil sebelum konfirmasi.",
+                  systemImage: "checkmark.circle")
         }
+    }
+
+    private var confirmButton: some View {
+        Button {
+            onConfirm(model.method, model.cashReceivedRp)
+        } label: {
+            Text(model.confirmTitle)
+                .font(.headline)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity)
+        }
+        .primaryActionStyle()
+        .disabled(!model.canConfirm)
     }
 }
 

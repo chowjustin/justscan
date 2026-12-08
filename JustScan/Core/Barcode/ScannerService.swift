@@ -16,6 +16,10 @@ import UIKit
 import VisionKit
 
 protocol ScannerServicing {
+    /// Asks for the camera if it has not been asked for yet, and throws
+    /// `scannerUnavailable` if it cannot be used. Call before showing
+    /// `LiveScannerView`.
+    func prepare() async throws
     func scan() async throws -> String?    // nil == operator cancelled
 }
 
@@ -25,23 +29,26 @@ final class ScannerService: ScannerServicing {
     /// queue — the second call returns nil at once rather than stacking sheets.
     private var isPresenting = false
 
-    func scan() async throws -> String? {
-        guard !isPresenting else { return nil }
-
+    /// Permission is asked **before** `isAvailable` is read. That property
+    /// reports whether access is granted, so reading it first could refuse on a
+    /// fresh install without the operator ever seeing the prompt.
+    func prepare() async throws {
         guard DataScannerViewController.isSupported,
+              await Self.hasCameraAccess(),
               DataScannerViewController.isAvailable
         else { throw POSError.scannerUnavailable }
+    }
 
-        guard await Self.hasCameraAccess() else {
-            throw POSError.scannerUnavailable
-        }
+    func scan() async throws -> String? {
+        guard !isPresenting else { return nil }
+        isPresenting = true
+        defer { isPresenting = false }
+
+        try await prepare()
 
         guard let presenter = Self.topViewController() else {
             throw POSError.scannerUnavailable
         }
-
-        isPresenting = true
-        defer { isPresenting = false }
 
         let raw = await BarcodeScanPresenter.present(from: presenter)
 

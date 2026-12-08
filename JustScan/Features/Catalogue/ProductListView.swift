@@ -2,12 +2,13 @@
 //  ProductListView.swift
 //  JustScan
 //
-//  The Produk tab (03 §10). Name-ascending, deleted rows absent, and a large
-//  Scan button that is the point of the whole app — the operator should reach
-//  for it before they reach for the keyboard.
+//  The Produk tab (03 §10). Name-ascending, deleted rows absent, search always
+//  in view. Scan adds a product by its barcode; + adds one that has none.
 //
-//  No SwiftData, no @Query, no money arithmetic. Money renders through
-//  `Rp.format` alone.
+//  Creating is a sheet, not a push: it is a self-contained task with its own
+//  Batal and Simpan.
+//
+//  No SwiftData, no @Query, no money arithmetic.
 //
 
 import SwiftUI
@@ -17,6 +18,20 @@ struct ProductListView: View {
     @State private var model: ProductListViewModel
     @State private var path: [ProductListViewModel.Route] = []
     @State private var isScanning = false
+    @State private var newProduct: NewProduct?
+    /// What to do once the form sheet is fully gone. Presenting the scanner, or
+    /// pushing, while the sheet is still leaving is dropped by the system.
+    @State private var afterForm: AfterForm?
+
+    private struct NewProduct: Identifiable {
+        let id = UUID()
+        let barcode: String?
+    }
+
+    private enum AfterForm {
+        case scanAgain
+        case show(Product)
+    }
 
     init(container: AppContainer) {
         self.container = container
@@ -30,25 +45,18 @@ struct ProductListView: View {
         NavigationStack(path: $path) {
             content
                 .navigationTitle("Produk")
-                .navigationBarTitleDisplayMode(.large)
-                .searchable(text: $model.query, prompt: "Cari produk")
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        scanButton
-                    }
-                }
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $model.query,
+                            placement: .navigationBarDrawer(displayMode: .always),
+                            prompt: "Cari produk")
+                .toolbar { toolbar }
                 .navigationDestination(for: ProductListViewModel.Route.self, destination: destination)
+                .sheet(item: $newProduct, onDismiss: formDismissed, content: form)
                 .onChange(of: model.query) { model.load() }
+                .onChange(of: model.filter) { model.load() }
                 .onAppear { model.load() }
-                .alert(
-                    "Tidak bisa memindai",
-                    isPresented: Binding(get: { model.errorMessage != nil },
-                                         set: { if !$0 { model.dismissError() } })
-                ) {
-                    Button("Tutup", role: .cancel) { model.dismissError() }
-                } message: {
-                    Text(model.errorMessage ?? "")
-                }
+                .errorAlert("Tidak bisa memindai", message: model.errorMessage,
+                            onDismiss: model.dismissError)
         }
     }
 
@@ -58,33 +66,74 @@ struct ProductListView: View {
             ContentUnavailableView {
                 Label("Belum ada produk", systemImage: "shippingbox")
             } description: {
-                Text("Belum ada produk. Scan barcode untuk mulai.")
+                Text("Scan barcode untuk mulai.")
             } actions: {
                 Button(action: scan) {
                     Label("Scan Barcode", systemImage: "barcode.viewfinder")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isScanning)
+
+                Button("Tambah Tanpa Barcode") { newProduct = NewProduct(barcode: nil) }
             }
-        } else if model.products.isEmpty {
-            ContentUnavailableView.search(text: model.query)
-        } else {
+        } else if !model.products.isEmpty {
             List(model.products) { product in
                 NavigationLink(value: ProductListViewModel.Route.detail(product)) {
                     ProductRow(product: product)
                 }
             }
             .listStyle(.plain)
+        } else if !model.query.isEmpty {
+            ContentUnavailableView.search(text: model.query)
+        } else {
+            ContentUnavailableView("Tidak ada stok yang habis", systemImage: "checkmark.circle")
         }
     }
 
-    private var scanButton: some View {
-        Button(action: scan) {
-            Label("Scan", systemImage: "barcode.viewfinder")
-                .font(.title3)
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Picker("Tampilkan", selection: $model.filter) {
+                    ForEach(ProductListViewModel.StockFilter.allCases, id: \.self) { filter in
+                        Text(filter.label).tag(filter)
+                    }
+                }
+            } label: {
+                Label("Saring", systemImage: model.filter == .all
+                      ? "line.3.horizontal.decrease"
+                      : "line.3.horizontal.decrease.circle.fill")
+            }
         }
-        .disabled(isScanning)
-        .accessibilityLabel("Scan barcode")
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Tambah tanpa barcode", systemImage: "plus") {
+                newProduct = NewProduct(barcode: nil)
+            }
+            Button("Scan barcode", systemImage: "barcode.viewfinder", action: scan)
+                .disabled(isScanning)
+        }
+    }
+
+    private func form(_ new: NewProduct) -> some View {
+        ProductFormView(
+            mode: .create(barcode: new.barcode),
+            container: container,
+            offersScanAgain: new.barcode != nil,
+            onSaved: { product, scanAgain in
+                afterForm = scanAgain ? .scanAgain : .show(product)
+            },
+            onShowExisting: { afterForm = .show($0) }
+        )
+    }
+
+    private func formDismissed() {
+        model.load()
+        switch afterForm {
+        case .scanAgain:         scan()
+        case .show(let product): path = [.detail(product)]
+        case nil:                break
+        }
+        afterForm = nil
     }
 
     private func scan() {
@@ -93,65 +142,18 @@ struct ProductListView: View {
         Task {
             defer { isScanning = false }
             // A cancelled scan returns nil and changes nothing (03 §3.2).
-            guard let route = await model.scan() else { return }
-            path.append(route)
+            switch await model.scan() {
+            case .newProduct(let barcode): newProduct = NewProduct(barcode: barcode)
+            case .detail(let product):     path = [.detail(product)]
+            case nil:                      break
+            }
         }
     }
 
     @ViewBuilder
     private func destination(for route: ProductListViewModel.Route) -> some View {
-        switch route {
-        case .detail(let product):
+        if case .detail(let product) = route {
             ProductDetailView(product: product, container: container, path: $path)
-
-        case .newProduct(let barcode):
-            ProductFormView(
-                mode: .create(barcode: barcode),
-                container: container,
-                onSaved: { path = [.detail($0)] },
-                onShowExisting: { path = [.detail($0)] }
-            )
-
-        case .edit(let product):
-            ProductFormView(
-                mode: .edit(product),
-                container: container,
-                onSaved: { _ in path.removeLast() },
-                onShowExisting: { path = [.detail($0)] }
-            )
         }
-    }
-}
-
-/// One catalogue row: name, price, and the stock badge (03 §10).
-private struct ProductRow: View {
-    let product: Product
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(product.name)
-                Text(Rp.format(product.priceRp))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            StockBadge(qty: product.stockQty)
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-/// Red at or below zero (03 §10). Negative is never clamped and never hidden —
-/// it means goods left the shelf that the ledger did not know about (R-03-7).
-struct StockBadge: View {
-    let qty: Int
-
-    var body: some View {
-        Text("\(qty)")
-            .font(.headline)
-            .monospacedDigit()
-            .foregroundStyle(qty <= 0 ? Color.red : Color.primary)
-            .accessibilityLabel("Stok \(qty)")
     }
 }

@@ -16,6 +16,7 @@ import SwiftUI
 struct HistoryView: View {
     private let container: AppContainer
     @State private var model: HistoryViewModel
+    @Environment(\.scenePhase) private var scenePhase
 
     init(container: AppContainer) {
         self.container = container
@@ -24,15 +25,15 @@ struct HistoryView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            List {
                 scopePicker
                 if model.showsSummaryCard {
-                    DaySummaryCard(summary: model.summary)
-                        .padding(.horizontal)
-                        .padding(.bottom, 12)
+                    Section { DaySummaryCard(summary: model.summary) }
                 }
                 content
             }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .navigationTitle("Riwayat")
             .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: Sale.self) { sale in
@@ -42,6 +43,9 @@ struct HistoryView: View {
             }
             .onAppear { model.load() }
             .onChange(of: model.scope) { model.load() }
+            // A phone left on this tab overnight must not call yesterday
+            // "Hari Ini" (R-05-1).
+            .onChange(of: scenePhase) { if scenePhase == .active { model.refresh() } }
             .alert(
                 "Terjadi kesalahan",
                 isPresented: Binding(get: { model.errorMessage != nil },
@@ -55,66 +59,64 @@ struct HistoryView: View {
     }
 
     private var scopePicker: some View {
-        Picker("Rentang waktu", selection: $model.scope) {
-            ForEach(HistoryViewModel.Scope.allCases, id: \.self) { scope in
-                Text(scope.label).tag(scope)
+        Section {
+            Picker("Rentang waktu", selection: $model.scope) {
+                ForEach(HistoryViewModel.Scope.allCases, id: \.self) { scope in
+                    Text(scope.label).tag(scope)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .padding(.horizontal)
-        .padding(.bottom, 12)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
     }
 
+    /// Everything below the card lives in the one list, so the large title
+    /// collapses and the whole screen scrolls together.
     @ViewBuilder
     private var content: some View {
         if model.isEmpty {
             // R-05-7: an empty day is a normal state. The card above still
             // reads Rp 0 · 0 transaksi, so the screen is never blank.
-            ContentUnavailableView {
-                Label("Belum ada transaksi", systemImage: "clock.arrow.circlepath")
-            } description: {
-                Text(model.emptyMessage)
+            Section {
+                ContentUnavailableView(model.emptyMessage, systemImage: "clock.arrow.circlepath")
             }
+            .listRowBackground(Color.clear)
         } else if model.isGrouped {
-            groupedList
+            groupedSections
         } else {
-            flatList
-        }
-    }
-
-    private var flatList: some View {
-        List(model.sales) { sale in
-            NavigationLink(value: sale) { SaleRow(sale: sale) }
-        }
-        .listStyle(.plain)
-    }
-
-    private var groupedList: some View {
-        List {
-            ForEach(model.groups) { group in
-                Section {
-                    ForEach(group.sales) { sale in
-                        NavigationLink(value: sale) { SaleRow(sale: sale) }
-                    }
-                } header: {
-                    DayHeader(group: group, showsSubtotal: model.showsSubtotal(for: group))
+            Section {
+                ForEach(model.sales) { sale in
+                    NavigationLink(value: sale) { SaleRow(sale: sale) }
                 }
             }
+        }
+    }
 
-            if model.canLoadMore {
-                // 05 §8: `Semua` appends on scroll. The read is local and
-                // synchronous, so this row replaces itself immediately and
-                // there is no spinner on a data path (foundations §8).
-                Text("Memuat transaksi lama…")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .listRowSeparator(.hidden)
-                    .onAppear { model.loadMore() }
+    @ViewBuilder
+    private var groupedSections: some View {
+        ForEach(model.groups) { group in
+            Section {
+                ForEach(group.sales) { sale in
+                    NavigationLink(value: sale) { SaleRow(sale: sale) }
+                }
+            } header: {
+                DayHeader(group: group, showsSubtotal: model.showsSubtotal(for: group))
             }
         }
-        .listStyle(.plain)
+
+        if model.canLoadMore {
+            // 05 §8: `Semua` appends on scroll. The read is local and
+            // synchronous, so this row replaces itself immediately and there is
+            // no spinner on a data path (foundations §8).
+            Text("Memuat transaksi lama…")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .listRowBackground(Color.clear)
+                .onAppear { model.loadMore() }
+        }
     }
 }
 
@@ -130,7 +132,7 @@ private struct DaySummaryCard: View {
                 .foregroundStyle(.secondary)
 
             Text(Rp.format(summary.totalRp))
-                .font(.system(size: 40, weight: .semibold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .monospacedDigit()
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
@@ -155,15 +157,24 @@ private struct DaySummaryCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var split: some View {
-        Label("Tunai \(Rp.format(summary.cashRp))", systemImage: PaymentMethod.cash.icon)
-        Label("QRIS \(Rp.format(summary.qrisRp))", systemImage: PaymentMethod.qris.icon)
+        figure(.cash, amountRp: summary.cashRp)
+        figure(.qris, amountRp: summary.qrisRp)
+    }
+
+    private func figure(_ method: PaymentMethod, amountRp: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: method.icon)
+                .accessibilityHidden(true)
+            Text("\(method.label) \(Rp.format(amountRp))")
+                .monospacedDigit()
+        }
+        .lineLimit(1)
     }
 }
 

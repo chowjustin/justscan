@@ -97,9 +97,15 @@ Core/
 │                                      and `time(_:)` / `longDate(_:)` / `fullDateTime(_:)`
 │                                      plus `previousDay(_:)` — 05 §10's `HH:mm`,
 │                                      `d MMM yyyy`, and "kemarin" (session 5).
+├── UI/                              shared by two or more features
+│   ├── ActionStyles.swift             primary / secondary buttons, bottomActionBar
+│   ├── ErrorAlert.swift
+│   └── RupiahField.swift
 ├── Barcode/
 │   ├── BarcodeKind.swift              .gtin / .internalCode / .unknown
 │   ├── ScannerService.swift           protocol + concrete
+│   ├── LiveScannerView.swift          the continuous camera (D-20)
+│   ├── ScanDebouncer.swift            when a repeat read is a new scan
 │   └── BarcodeScanPresenter.swift     DataScannerViewController wrapper
 ├── Contacts/                          ← module 02. ONLY folder importing Contacts.
 │   ├── ContactRef.swift               value type + the R-02-3 fallback chain
@@ -139,6 +145,7 @@ Features/
 │   ├── CatalogueService.swift         protocol + concrete
 │   ├── ProductListView.swift
 │   ├── ProductListViewModel.swift     + the nested `Route` the stack navigates on
+│   ├── ProductRow.swift               shared with the Jual product picker
 │   ├── ProductDetailView.swift
 │   ├── ProductDetailViewModel.swift
 │   ├── ProductFormView.swift          new + edit, one view
@@ -153,6 +160,9 @@ Features/
 │   ├── CartViewModel.swift            R-04-2 line merging lives here, and the customer
 │   │                                  `ContactFieldViewModel` (04 §3.9 puts it on the cart)
 │   ├── CartLineRow.swift
+│   ├── PaymentSheet.swift             tender, then success, in one sheet
+│   ├── ProductPickerSheet.swift       "Cari Produk" — sell without a barcode
+│   ├── ProductPickerViewModel.swift
 │   ├── TenderSheet.swift
 │   ├── TenderViewModel.swift          the sheet's arithmetic, so the sheet does none
 │   ├── CashQuickPicks.swift           R-04-9. Pure function, easy to test.
@@ -166,6 +176,7 @@ Features/
     ├── SaleDetailView.swift           presents module 04's `VoidSheet`, owns none of it
     ├── SaleDetailViewModel.swift      added session 5 — a View may not call a Service,
     │                                  and **Batalkan** is a service call
+    ├── SaleHeadline.swift             a sale's name in a list, from snapshots
     └── SaleRow.swift                  + `PaymentMethod.label` / `.icon`, the two
                                        operator-facing strings 05 §10 needs
 ```

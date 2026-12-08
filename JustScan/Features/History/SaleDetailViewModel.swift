@@ -39,17 +39,9 @@ final class SaleDetailViewModel {
 
     /// R-05-4. `nameSnapshot` and `unitPriceRp`, never a live `Product`.
     ///
-    /// Sorted explicitly because foundations §6 bans ordered relationships, and
-    /// `SaleLine` carries no ordinal and no `createdAt` — left alone the order
-    /// is whatever the fetch happened to produce. Name first, then `id` so two
-    /// lines that somehow share a name still order the same way twice.
-    var lines: [SaleLine] {
-        (sale.lines ?? []).sorted {
-            let byName = $0.nameSnapshot.localizedStandardCompare($1.nameSnapshot)
-            if byName != .orderedSame { return byName == .orderedAscending }
-            return $0.id.uuidString < $1.id.uuidString
-        }
-    }
+    /// Ordered by `SaleHeadline`, so the detail and the list row agree on
+    /// which line comes first.
+    var lines: [SaleLine] { SaleHeadline.orderedLines(of: sale) }
 
     var isVoided: Bool { sale.status == .voided }
 
