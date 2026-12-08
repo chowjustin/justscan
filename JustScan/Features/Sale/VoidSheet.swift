@@ -2,15 +2,15 @@
 //  VoidSheet.swift
 //  JustScan
 //
-//  Sale summary, a required reason, and a destructive confirm (04 §10).
+//  Sale summary, a required reason, and a destructive confirm (04 §10). The
+//  common reasons are one tap; "Lainnya" opens a text field.
 //
-//  Presented from module 05's sale detail screen (04 §3). It ships here because
-//  the void belongs to this module: 05 presents it and implements none of it.
-//  Until 05 exists this sheet has no call site in the app, which is expected.
+//  The way out reads "Kembali", never "Batal": beside "Batalkan Transaksi" the
+//  two differ by three letters and mean opposite things.
 //
-//  Note what is absent: an approval step. There is nobody to approve it
-//  (04 §2, foundations §3), and that is the sharpest edge of the no-roles
-//  decision.
+//  Presented from module 05's sale detail screen; the void itself belongs to
+//  this module. There is no approval step, because there is nobody to approve
+//  it (04 §2, foundations §3).
 //
 
 import SwiftUI
@@ -23,57 +23,88 @@ struct VoidSheet: View {
     /// R-04-14.
     private static let reasonLimit = 120
 
-    @State private var reason: String = ""
+    private enum Preset: String, CaseIterable, Identifiable {
+        case wrongItem = "Salah barang"
+        case wrongQty = "Salah jumlah"
+        case changedMind = "Pelanggan batal beli"
+        case other = "Lainnya"
+
+        var id: String { rawValue }
+    }
+
+    @State private var preset: Preset?
+    @State private var customReason = ""
+    @FocusState private var isCustomFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    private var trimmedReason: String {
-        reason.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var reason: String {
+        guard let preset else { return "" }
+        return preset == .other
+            ? customReason.trimmingCharacters(in: .whitespacesAndNewlines)
+            : preset.rawValue
     }
 
     private var isValid: Bool {
-        (1...Self.reasonLimit).contains(trimmedReason.count)
+        (1...Self.reasonLimit).contains(reason.count)
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Nomor", value: sale.number)
                     LabeledContent("Total") {
                         Text(Rp.format(sale.totalRp)).monospacedDigit()
                     }
                     LabeledContent("Waktu", value: JakartaDay.shortDateTime(sale.createdAt))
+                    LabeledContent("Nomor", value: sale.number)
                 }
 
                 Section {
-                    TextField("Alasan pembatalan", text: $reason, axis: .vertical)
-                        .lineLimit(2...4)
+                    Picker("Alasan", selection: $preset) {
+                        ForEach(Preset.allCases) { preset in
+                            Text(preset.rawValue).tag(Optional(preset))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+
+                    if preset == .other {
+                        TextField("Tulis alasan", text: $customReason, axis: .vertical)
+                            .lineLimit(1...4)
+                            .focused($isCustomFocused)
+                    }
                 } header: {
                     Text("Alasan")
                 } footer: {
-                    // A void with no reason is a void nobody can explain later
-                    // (R-04-14).
-                    Text("Wajib diisi, maksimal \(Self.reasonLimit) karakter. \(trimmedReason.count)/\(Self.reasonLimit)")
+                    if preset == .other {
+                        Text("\(reason.count)/\(Self.reasonLimit)")
+                    }
                 }
-
-                Section {
-                    Text("Stok akan dikembalikan dan transaksi tidak dihitung lagi. Nomor transaksi tetap disimpan.")
+            }
+            .onChange(of: preset) { isCustomFocused = preset == .other }
+            .bottomActionBar {
+                VStack(spacing: 10) {
+                    Text("Stok dikembalikan dan transaksi tidak dihitung lagi.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    Button(role: .destructive) {
+                        onConfirm(reason)
+                        dismiss()
+                    } label: {
+                        Text("Batalkan Transaksi")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .primaryActionStyle()
+                    .tint(.red)
+                    .disabled(!isValid)
                 }
             }
             .navigationTitle("Batalkan Transaksi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Batal", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Batalkan", role: .destructive) {
-                        onConfirm(trimmedReason)
-                        dismiss()
-                    }
-                    .disabled(!isValid)
+                    Button("Kembali", role: .cancel) { dismiss() }
                 }
             }
         }

@@ -2,9 +2,12 @@
 //  ProductFormView.swift
 //  JustScan
 //
-//  New and edit, one view (03 §10). Barcode shown and locked, name, price on a
-//  number pad formatted live in `id_ID`, supplier through module 02's shared
-//  `ContactField`.
+//  New and edit, one sheet (03 §10). Barcode shown and locked, name, price
+//  formatted live, opening stock for a new product, and the supplier through
+//  module 02's shared `ContactField`.
+//
+//  It opens on the name field with the keyboard up: filling a catalogue is this
+//  form two hundred times over, and every tap here is two hundred taps.
 //
 //  The R-03-8 warning is a yellow inline banner above the fields — never a
 //  blocking alert. The operator is allowed to be right about their own shop.
@@ -14,13 +17,23 @@ import SwiftUI
 
 struct ProductFormView: View {
     @State private var model: ProductFormViewModel
-    private let onSaved: (Product) -> Void
+    private let offersScanAgain: Bool
+    /// The flag is true when the operator chose "Simpan & Scan Lagi".
+    private let onSaved: (Product, Bool) -> Void
     private let onShowExisting: (Product) -> Void
+
+    private enum Field { case name, price }
+
+    @FocusState private var focus: Field?
+    @State private var isConfirmingClose = false
+    @Environment(\.dismiss) private var dismiss
 
     init(mode: ProductFormViewModel.Mode,
          container: AppContainer,
-         onSaved: @escaping (Product) -> Void,
+         offersScanAgain: Bool = false,
+         onSaved: @escaping (Product, Bool) -> Void,
          onShowExisting: @escaping (Product) -> Void) {
+        self.offersScanAgain = offersScanAgain
         self.onSaved = onSaved
         self.onShowExisting = onShowExisting
         _model = State(
@@ -31,80 +44,117 @@ struct ProductFormView: View {
     }
 
     var body: some View {
-        Form {
-            if let warning = model.internalCodeWarning {
+        NavigationStack {
+            Form {
+                if let warning = model.internalCodeWarning {
+                    Section {
+                        InternalCodeBanner(message: warning)
+                    }
+                    .listRowBackground(Color.yellow.opacity(0.15))
+                }
+
                 Section {
-                    InternalCodeBanner(message: warning)
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
+                    TextField("Nama produk", text: $model.name)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .focused($focus, equals: .name)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .price }
 
-            Section("Barcode") {
-                LabeledContent("Barcode") {
-                    Text(model.barcodeLabel)
-                        .foregroundStyle(model.barcode == nil ? .secondary : .primary)
+                    LabeledContent("Harga") {
+                        RupiahField(prompt: "Rp 0", amountRp: price)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focus, equals: .price)
+                    }
+
+                    if model.isNew {
+                        LabeledContent("Stok awal") {
+                            TextField("0", value: $model.openingQty, format: .number)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+
+                Section {
+                    LabeledContent("Barcode", value: model.barcodeLabel)
                         .monospacedDigit()
+                    ContactField(label: "Supplier", viewModel: model.supplierField)
+                }
+
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .bottomActionBar {
+                if offersScanAgain {
+                    Button { save(scanAgain: true) } label: {
+                        Label("Simpan & Scan Lagi", systemImage: "barcode.viewfinder")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .primaryActionStyle()
+                    .disabled(!model.canSave)
                 }
             }
-
-            Section("Detail") {
-                TextField("Nama produk", text: $model.name)
-                    .textInputAutocapitalization(.words)
-
-                LabeledContent("Harga") {
-                    TextField("Rp 0", text: priceText)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
+            .navigationTitle(model.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbar }
+            .alert(
+                "Tidak bisa menyimpan",
+                isPresented: Binding(get: { model.errorMessage != nil },
+                                     set: { if !$0 { model.dismissError() } })
+            ) {
+                // §11: the operator can go straight to the product holding the
+                // code.
+                if let existing = model.conflicting {
+                    Button("Lihat") {
+                        model.dismissError()
+                        onShowExisting(existing)
+                        dismiss()
+                    }
                 }
-
-                ContactField(label: "Supplier", viewModel: model.supplierField)
+                Button("Tutup", role: .cancel) { model.dismissError() }
+            } message: {
+                Text(model.errorMessage ?? "")
             }
         }
-        .navigationTitle(model.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Simpan") {
-                    if let saved = model.save() { onSaved(saved) }
-                }
+        .interactiveDismissDisabled(model.hasChanges)
+        .onAppear { if model.isNew { focus = .name } }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Batal", role: .cancel) {
+                if model.hasChanges { isConfirmingClose = true } else { dismiss() }
+            }
+            .confirmationDialog("Buang perubahan?", isPresented: $isConfirmingClose,
+                                titleVisibility: .visible) {
+                Button("Buang", role: .destructive) { dismiss() }
+                Button("Lanjut Mengisi", role: .cancel) { }
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Simpan") { save(scanAgain: false) }
                 .disabled(!model.canSave)
-            }
-        }
-        .alert(
-            "Tidak bisa menyimpan",
-            isPresented: Binding(get: { model.errorMessage != nil },
-                                 set: { if !$0 { model.dismissError() } })
-        ) {
-            // §11: the operator can go straight to the product holding the code.
-            if let existing = model.conflicting {
-                Button("Lihat") {
-                    model.dismissError()
-                    onShowExisting(existing)
-                }
-            }
-            Button("Tutup", role: .cancel) { model.dismissError() }
-        } message: {
-            Text(model.errorMessage ?? "")
         }
     }
 
-    /// Live `id_ID` formatting over an `Int` (03 §10). No `Decimal`, no
-    /// `Double` — the digits the operator types are the rupiah, exactly.
-    private var priceText: Binding<String> {
-        Binding(
-            get: { model.priceRp == 0 ? "" : Rp.format(model.priceRp) },
-            set: { typed in
-                let digits = typed.filter { $0.isASCIIDigit }
-                model.priceRp = Int(digits.prefix(12)) ?? 0
-            }
-        )
+    private func save(scanAgain: Bool) {
+        guard let saved = model.save() else { return }
+        onSaved(saved, scanAgain)
+        dismiss()
+    }
+
+    /// The form treats an unset price as 0 (R-03-5); the field shows its prompt.
+    private var price: Binding<Int?> {
+        Binding(get: { model.priceRp == 0 ? nil : model.priceRp },
+                set: { model.priceRp = $0 ?? 0 })
     }
 }
 
-/// R-03-8. Yellow, inline, above the fields, and dismissable only by acting on
-/// it — the operator may proceed regardless.
+/// R-03-8. Yellow, inline, above the fields — the operator may proceed
+/// regardless.
 private struct InternalCodeBanner: View {
     let message: String
 
@@ -116,16 +166,5 @@ private struct InternalCodeBanner: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.yellow)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal)
     }
-}
-
-private extension Character {
-    /// Matches `BarcodeKind`'s deliberate ASCII-only stance: a number pad emits
-    /// ASCII digits, and accepting other digit forms would only widen the gap
-    /// between what is typed and what is stored.
-    var isASCIIDigit: Bool { self >= "0" && self <= "9" }
 }

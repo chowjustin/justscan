@@ -25,6 +25,11 @@ Append-only. Never edit a locked row — supersede it with a new one and note th
 | D-17 | Sale numbers are `{YYYYMMDD}-{NNN}`, no gaps, no reuse; voided sales keep their number | A gap in a receipt sequence is indistinguishable from a hidden sale | 2026-08-21 | 04 |
 | D-19 | **iPhone only** (`TARGETED_DEVICE_FAMILY = 1`), keeping portrait-only | Found by an App Store Connect rejection, not by reading: `ITMS-90474` refuses a portrait-only binary that also targets iPad, which must support all four orientations for multitasking. `"1,2"` was the Xcode default nobody changed; iPad was never designed for — the sale screen's bottom-third layout is one-handed-at-a-counter, and `UIRequiresFullScreen` is the wrong escape hatch because Apple is retiring it. Consequence accepted: the app cannot be installed on iPad. | 2026-08-28 | all |
 | D-18 | CloudKit is enabled from session 1, not at the end | An incompatible schema still compiles; the failure only arrives when a CloudKit-backed store loads (`NSCocoaErrorDomain 134060`). Enabling it on day one makes every launch a schema validation. Supersedes the "capability stays off" line in 01 §1. | 2026-08-28 | 01, all |
+| D-20 | Jual scans continuously through a live camera panel; one code per presentation is kept for Produk only | Ten items meant ten taps and ten full-screen camera presentations, against a product named for scanning | 2026-12-08 | 01, 04 |
+| D-21 | A product added mid-sale keeps the cart and joins it | The cart lives in `CartViewModel` and survives a sheet, so preserving it costs nothing; discarding it cost a customer's whole basket | 2026-12-08 | 04 |
+| D-22 | Change due stays until dismissed | Three seconds is shorter than counting notes | 2026-12-08 | 04 |
+| D-23 | Any product can be sold and created without a barcode, from the UI | R-03-3 called barcode-less products first-class, but no screen could create or sell one | 2026-12-08 | 03, 04 |
+| D-24 | `id` is the app's only declared localization | Declared as `en`, every system string was English inside an Indonesian app | 2026-12-08 | 01 |
 
 ## Deferred (Later)
 
@@ -42,7 +47,6 @@ Append-only. Never edit a locked row — supersede it with a new one and note th
 | QRIS gateway integration | Manual confirmation matches existing behaviour | Manual confirmation becomes the bottleneck |
 | Multi-barcode per product | One code covers packaged goods | Owner stocks inner-pack and box of the same item |
 | Charts, trends, CSV export | Daily totals answer the question being asked | The owner asks a question a number cannot answer |
-| Cart preservation when adding a product mid-sale | Adds a navigation state machine for a rare case | It happens often enough to complain about |
 
 ## Open
 
@@ -56,6 +60,12 @@ Interview closed with no open questions. Any `⚠️ OPEN` marker that appears i
 
 | Date | Reversal |
 |---|---|
+| 2026-12-08 | `04 §8`'s cart discard on "Tambah Produk Baru", and the deferral of a cart-preserving detour. Superseded by D-21. |
+| 2026-12-08 | `04 §3.6`'s unconditional 3-second dismissal. Superseded by D-22; it still applies when no change is due. |
+| 2026-12-08 | `04 §10`'s quantity sheet, replaced by a `Stepper` in the row, and its stacked Scan / Bayar buttons. |
+| 2026-12-08 | `01 §3`'s one code per scan, for Jual. Superseded by D-20. |
+| 2026-12-08 | `03 §10`'s supplier editor on product detail: one stray tap on ✕ detached a supplier with no undo. Edited in Ubah instead. |
+| 2026-12-08 | `03 §3`'s add-stock default of 1 — typing 24 recorded 124 — and "new products start at 0", now an optional opening quantity. |
 | 2026-08-28 | `00_foundations.md` §10 step 10's `+0 opening` row. Step 1 starts from an empty catalogue with no seed and step 2 creates Chitato with "no movement written", while §9 and R-03-13 both state that zero stock is the *absence* of movements, never a movement of zero. The row could not exist under the system's own rules — three sources disagreed and the two rules win. Step 10 now reads three movements, not four. This closes the open question carried since session 3. |
 | 2026-08-28 | `STRUCTURE.md`'s placement of `GoldenPathTests.swift` in session 5. 05 §12 defines no acceptance criterion for it and 05 §13's build checklist does not list it, so it is not part of this module's contract; it belongs to the `/golden-path` gate that runs after 05. Reassigned rather than built early. |
 | 2026-08-28 | `05 §10`'s summary card, which the region table listed unconditionally while §3.4 described `Semua` as grouped-with-subtotals only. An all-time total over a `limit: 100` window is wrong, and a true one needs the unbounded fetch foundations §8 forbids. The card is now a *day* summary and appears on `Hari Ini` and `Kemarin` only. |

@@ -15,7 +15,7 @@ import OSLog
 
 protocol CatalogueServicing {
     func create(name: String, priceRp: Int, barcode: String?,
-                supplier: ContactRef?) throws -> Product
+                supplier: ContactRef?, openingQty: Int) throws -> Product
     func update(_ product: Product, name: String, priceRp: Int,
                 supplier: ContactRef?) throws
     func softDelete(_ product: Product) throws
@@ -24,20 +24,35 @@ protocol CatalogueServicing {
     func search(_ query: String) throws -> [Product]   // name contains, case-insensitive
 }
 
+extension CatalogueServicing {
+    /// A product with nothing on the shelf yet.
+    func create(name: String, priceRp: Int, barcode: String?,
+                supplier: ContactRef?) throws -> Product {
+        try create(name: name, priceRp: priceRp, barcode: barcode,
+                   supplier: supplier, openingQty: 0)
+    }
+}
+
 struct CatalogueService: CatalogueServicing {
     private static let log = Logger(subsystem: "chow.JustScan", category: "catalogue")
 
     private let products: ProductRepository
+    private let stock: StockServicing
 
-    init(products: ProductRepository) {
+    /// `stock` is here for the opening movement alone: quantity still belongs
+    /// to `StockService` and to nothing else (R-03-6).
+    init(products: ProductRepository, stock: StockServicing) {
         self.products = products
+        self.stock = stock
     }
 
-    /// A new product always starts at `stockQty = 0` with **no** movement
-    /// written. Zero stock is the absence of movements, never a movement of
-    /// zero (03 §3, R-03-13).
+    /// An `openingQty` above zero stages one `.opening` movement, committed in
+    /// the same `save()` as the product. Zero writes **no** movement: zero
+    /// stock is the absence of movements, never a movement of zero (03 §3,
+    /// R-03-13).
     func create(name: String, priceRp: Int, barcode: String?,
-                supplier: ContactRef?) throws -> Product {
+                supplier: ContactRef?, openingQty: Int) throws -> Product {
+        guard openingQty >= 0 else { throw POSError.validationFailed(field: "qty") }
         let cleanName = try Self.validated(name: name)
         try Self.validate(priceRp: priceRp)
         let code = Self.normalised(barcode: barcode)
@@ -59,7 +74,17 @@ struct CatalogueService: CatalogueServicing {
         product.supplier = supplier   // R-02-5: both columns move together
 
         products.insert(product)
-        try commit()
+        do {
+            if openingQty > 0 {
+                try stock.stage(product: product, delta: openingQty, reason: .opening,
+                                note: nil, saleID: nil, at: now)
+            }
+            try commit()
+        } catch {
+            // Otherwise the abandoned product rides along on the next save.
+            products.rollback()
+            throw error
+        }
 
         Self.log.info("created product \(product.id, privacy: .public)")
         return product

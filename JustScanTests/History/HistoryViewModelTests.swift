@@ -47,7 +47,7 @@ struct HistoryViewModelTests {
             context: context,
             products: products,
             saleRecords: saleRecords,
-            catalogue: CatalogueService(products: products),
+            catalogue: CatalogueService(products: products, stock: stock),
             stock: stock,
             sales: SaleService(sales: saleRecords, products: products, stock: stock)
         )

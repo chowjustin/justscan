@@ -6,8 +6,8 @@
 //  delta (03 §3). Asking for a delta asks them to do arithmetic while standing
 //  at a shelf; the service does it instead.
 //
-//  Counting the same number twice writes nothing: recording a no-op pollutes a
-//  ledger whose whole job is to explain a quantity.
+//  Neither field is prefilled. A default reason is the reason most careless
+//  saves would record, and the ledger's whole job is to be believed later.
 //
 
 import SwiftUI
@@ -17,8 +17,9 @@ struct AdjustStockSheet: View {
     let currentQty: Int
     let onConfirm: (Int, String) -> Void
 
-    @State private var countedQty: Int
-    @State private var reason: Reason = .expired
+    @State private var countedQty: Int?
+    @State private var reason: Reason?
+    @FocusState private var isFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     /// The three reasons of 03 §3. The chosen label becomes the movement's
@@ -31,45 +32,42 @@ struct AdjustStockSheet: View {
         var id: String { rawValue }
     }
 
-    init(productName: String, currentQty: Int, onConfirm: @escaping (Int, String) -> Void) {
-        self.productName = productName
-        self.currentQty = currentQty
-        self.onConfirm = onConfirm
-        _countedQty = State(initialValue: max(0, currentQty))
+    /// What will be recorded, or nil while it is incomplete or a no-op.
+    private var result: (qty: Int, reason: Reason)? {
+        guard let countedQty, countedQty >= 0, countedQty != currentQty, let reason
+        else { return nil }
+        return (countedQty, reason)
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Jumlah dihitung", value: $countedQty, format: .number)
-                        .keyboardType(.numberPad)
-                        .font(.largeTitle)
-                        .monospacedDigit()
+                    LabeledContent("Jumlah di rak") {
+                        TextField("\(max(0, currentQty))", value: $countedQty, format: .number)
+                            .keyboardType(.numberPad)
+                            .font(.title2.weight(.semibold))
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .focused($isFocused)
+                    }
                 } header: {
-                    Text("Jumlah sebenarnya di rak")
+                    Text(productName)
                 } footer: {
-                    Text("\(productName) · tercatat \(currentQty)")
+                    Text(summary)
                 }
 
                 Section("Alasan") {
                     Picker("Alasan", selection: $reason) {
                         ForEach(Reason.allCases) { reason in
-                            Text(reason.rawValue).tag(reason)
+                            Text(reason.rawValue).tag(Optional(reason))
                         }
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
                 }
-
-                if countedQty == currentQty {
-                    Section {
-                        Text("Jumlah sama dengan catatan. Tidak ada yang dicatat.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Koreksi Stok")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -78,12 +76,22 @@ struct AdjustStockSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Simpan") {
-                        onConfirm(countedQty, reason.rawValue)
+                        if let result { onConfirm(result.qty, result.reason.rawValue) }
                         dismiss()
                     }
-                    .disabled(countedQty < 0)
+                    .disabled(result == nil)
                 }
             }
+            .onAppear { isFocused = true }
         }
+    }
+
+    private var summary: String {
+        guard let countedQty else { return "Stok tercatat \(currentQty)" }
+        guard countedQty != currentQty else {
+            return "Jumlah sama dengan catatan. Tidak ada yang perlu dicatat."
+        }
+        let delta = countedQty - currentQty
+        return "Stok \(currentQty) menjadi \(countedQty) (\(delta > 0 ? "+" : "")\(delta))"
     }
 }

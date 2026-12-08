@@ -327,7 +327,11 @@ struct CatalogueServiceTests {
     func test_saveFailureSurfacesAsPersistenceFailed() throws {
         let repository = InMemoryProductRepository()
         repository.saveError = CocoaError(.fileWriteUnknown)
-        let service = CatalogueService(products: repository)
+        let service = CatalogueService(
+            products: repository,
+            stock: StockService(products: repository,
+                                movements: InMemoryStockMovementRepository())
+        )
 
         var thrown: POSError?
         do {
@@ -341,5 +345,48 @@ struct CatalogueServiceTests {
             Issue.record("expected persistenceFailed, got \(String(describing: thrown))")
             return
         }
+    }
+
+    // MARK: - Opening stock
+
+    @Test("03 §3: opening stock writes one .opening movement alongside the product")
+    func test_openingStockIsOneMovement() throws {
+        let wiring = try TestContainer.catalogue()
+        let product = try wiring.catalogue.create(name: "Aqua 600ml", priceRp: 4_000,
+                                                  barcode: nil, supplier: nil, openingQty: 24)
+
+        let movements = try wiring.stock.movements(for: product)
+        #expect(product.stockQty == 24)
+        #expect(movements.map(\.delta) == [24])
+        #expect(movements.map(\.reason) == [.opening])
+    }
+
+    @Test("R-03-13: opening stock of zero writes no movement; a negative one is refused")
+    func test_R0313_zeroOpeningStockWritesNothing() throws {
+        let wiring = try TestContainer.catalogue()
+        let product = try wiring.catalogue.create(name: "Aqua 600ml", priceRp: 4_000,
+                                                  barcode: nil, supplier: nil, openingQty: 0)
+        #expect(try wiring.stock.movements(for: product).isEmpty)
+
+        #expect(throws: POSError.validationFailed(field: "qty")) {
+            _ = try wiring.catalogue.create(name: "Aqua", priceRp: 4_000, barcode: nil,
+                                            supplier: nil, openingQty: -1)
+        }
+    }
+
+    @Test("R-03-11: a failed save leaves neither the product nor its opening stock, once, behind")
+    func test_R0311_failedCreateRollsBack() throws {
+        let wiring = try TestContainer.sale(saveError: CocoaError(.fileWriteUnknown))
+        #expect(throws: POSError.self) {
+            _ = try wiring.catalogue.create(name: "Aqua 600ml", priceRp: 4_000,
+                                            barcode: nil, supplier: nil, openingQty: 24)
+        }
+        #expect(wiring.products.saveCount == 1)
+
+        // The next successful save must not carry the abandoned attempt.
+        wiring.products.saveError = nil
+        _ = try wiring.catalogue.create(name: "Teh", priceRp: 5_000,
+                                        barcode: nil, supplier: nil)
+        #expect(try wiring.catalogue.all().map(\.name) == ["Teh"])
     }
 }

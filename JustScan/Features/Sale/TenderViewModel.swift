@@ -37,6 +37,12 @@ final class TenderViewModel {
         return digits.isEmpty ? nil : Int(digits)
     }
 
+    /// The cash field, as the amount it means.
+    var enteredRp: Int? {
+        get { cashReceivedRp }
+        set { cashText = newValue.map(String.init) ?? "" }
+    }
+
     /// R-04-9, in ascending order, with the exact-amount chip handled
     /// separately by the sheet.
     var quickPicks: [Int] {
@@ -49,6 +55,21 @@ final class TenderViewModel {
         guard method == .cash else { return nil }
         let shortfall = totalRp - (cashReceivedRp ?? 0)
         return shortfall > 0 ? shortfall : nil
+    }
+
+    /// `shortfallRp`, withheld until an amount is entered. A sheet that opens
+    /// on a red warning accuses the operator of a mistake they have not made.
+    var visibleShortfallRp: Int? {
+        cashReceivedRp == nil ? nil : shortfallRp
+    }
+
+    /// The confirm button names what it records, so the last thing read before
+    /// committing is the amount (04 §10).
+    var confirmTitle: String {
+        switch method {
+        case .qris: return "Pembayaran Diterima"
+        case .cash: return cashReceivedRp.map { "Terima \(Rp.format($0))" } ?? "Terima Uang"
+        }
     }
 
     /// R-04-8. Nil for QRIS — "not applicable" is not the same answer as zero.

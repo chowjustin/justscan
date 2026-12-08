@@ -97,4 +97,25 @@ struct TenderViewModelTests {
         #expect(model.cashReceivedRp == nil)
         #expect(!model.canConfirm)
     }
+
+    @Test("04 §10: no shortfall is shown before anything is entered")
+    func test_shortfallWaitsForInput() {
+        let model = TenderViewModel(totalRp: 29_000)
+        #expect(model.visibleShortfallRp == nil)
+
+        model.enteredRp = 25_000
+        #expect(model.visibleShortfallRp == 4_000)
+        model.enteredRp = nil
+        #expect(model.visibleShortfallRp == nil)
+    }
+
+    @Test("04 §10: the confirm button names the amount it records")
+    func test_confirmNamesTheAmount() {
+        let model = TenderViewModel(totalRp: 29_000)
+        #expect(model.confirmTitle == "Terima Uang")
+        model.select(amountRp: 50_000)
+        #expect(model.confirmTitle == "Terima Rp 50.000")
+        model.method = .qris
+        #expect(model.confirmTitle == "Pembayaran Diterima")
+    }
 }

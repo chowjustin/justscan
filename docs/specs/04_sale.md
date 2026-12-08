@@ -32,7 +32,7 @@ Single operator. Note explicitly: **void has no approval step** — there is nob
 
 **Ring up a sale (Operator) — the main flow**
 1. Jual tab opens with an empty cart and the scanner button prominent.
-2. Scan → `CatalogueService.findBy(barcode:)`.
+2. Scan opens the live camera above the cart (01 §3); each code → `CatalogueService.findBy(barcode:)`. Or **Cari Produk**: pick by name, for goods with no barcode (R-03-3).
 3. **Found, not already in cart** → append a line, qty 1, price snapshotted from the product now.
 4. **Found, already in cart** → increment that line's qty. Do **not** append a duplicate line (R-04-2).
 5. **Not found** → inline banner: *"Produk tidak dikenal"* + "Tambah Produk Baru". Cart is untouched. The operator can keep scanning other items.
@@ -52,7 +52,7 @@ Single operator. Note explicitly: **void has no approval step** — there is nob
    c. Insert every `SaleLine` with snapshots
    d. For each line, `StockService.stage(delta: −qty, reason: .sale, saleID:, at: createdAt)`
    e. Save once, through `ProductRepository.save()`
-6. Success screen: **change due**, large. Auto-dismisses after 3 s, or on tap.
+6. Success screen, in the same sheet: **change due**, large. With change to hand back it stays until **Transaksi Baru**; with none (exact cash, QRIS) it also auto-dismisses after 3 s.
 7. Cart resets to empty. Screen is ready for the next customer in **under 1 second**.
 
 **Tender — QRIS (Operator)**
@@ -63,7 +63,7 @@ Single operator. Note explicitly: **void has no approval step** — there is nob
 
 **Void a completed sale (Operator)**
 1. Entered from 05 history, sale detail → **Batalkan**.
-2. Confirm sheet, reason required, free text, 1–120 chars.
+2. Confirm sheet, reason required: one-tap presets or free text, 1–120 chars.
 3. `SaleService.void(...)`, one transaction:
    a. `status = .voided`, `voidedAt = .now`, `voidReason` set
    b. For each line, `StockService.stage(delta: +qty, reason: .void, saleID:, at: voidedAt)`
@@ -74,7 +74,7 @@ Single operator. Note explicitly: **void has no approval step** — there is nob
 
 | ID | Rule |
 |---|---|
-| R-04-1 | The cart is in-memory only (`SaleDraft` in the ViewModel). Nothing persists before tender. Backgrounding is safe; a force-quit or crash loses the cart, which is accepted (foundations §4). |
+| R-04-1 | The cart is in-memory only (`SaleDraft` in the ViewModel). Nothing persists before tender. Discarding the cart also detaches its customer. Backgrounding is safe; a force-quit or crash loses the cart, which is accepted (foundations §4). |
 | R-04-2 | Scanning a product already in the cart **increments the existing line**. A sale never contains two lines for the same `productID`. |
 | R-04-3 | `SaleLine` snapshots `nameSnapshot` and `unitPriceRp` at tender. Later catalogue edits, and even soft-deleting the product, never alter a completed sale. This is the load-bearing rule of the whole system. |
 | R-04-4 | `Sale.number` is `{YYYYMMDD}-{NNN}` in `Asia/Jakarta`, e.g. `20260821-007`. `NNN` is zero-padded, restarts at `001` each Jakarta day, and is allocated as `count(sales that Jakarta day) + 1`. Voided sales keep their number and still consume it — **gaps are not permitted, reuse is not permitted.** |
@@ -165,10 +165,11 @@ struct DraftLine: Equatable {
 ```
 CatalogueService.findBy(barcode:)                     // 03 — scan lookup
 StockService.stage(product:delta:reason:note:saleID:at:)  // 03 — the ONLY stock path
+CatalogueService.search(_:)                           // 03 — "Cari Produk"
 ProductRepository.findAny(id:)                        // 01 — the row a movement attaches to,
                                                       //      soft-deleted rows included (§8)
 ProductRepository.save() / .rollback()                // 01 — the one commit per operation
-ScannerService.scan()                                 // 01
+ScannerService.prepare(), LiveScannerView             // 01
 ContactService.pick()                                 // 02 — optional customer
 Rp.format(_:)                                         // 01
 ```
@@ -183,7 +184,7 @@ product, never edits one, and never touches `stockQty` (AC-04-17).
 ## 8. Edge cases
 
 - **Same product scanned five times.** One line, `qty 5` (R-04-2).
-- **Unknown barcode mid-sale.** Banner offers "Tambah Produk Baru". Taking it pushes `ProductFormView` onto the **Jual tab's own** navigation stack — not a tab switch, which would need cross-tab plumbing in module 01's `RootTabView` — and **discards the cart** on the way, so the banner says so. Saving returns to the empty cart, ready to scan what was just created. Alternative accepted for MVP: the operator finishes the sale first, then adds the product. Do not build a cart-preserving detour.
+- **Unknown barcode mid-sale.** Banner offers "Tambah Produk Baru", which presents `ProductFormView` as a sheet. **The cart is kept**, and the saved product is added to it.
 - **Line reduced to qty 0.** Line is removed (R-04-16).
 - **All lines removed.** Cart is empty, Bayar disables, screen returns to its empty state.
 - **Cash exactly equal to total.** `changeRp = 0`. Valid, and distinct from QRIS's `nil` (R-04-10).
@@ -235,21 +236,22 @@ Vertical layout, top to bottom:
 | Region | Content |
 |---|---|
 | Top | Cart lines, scrollable. Newest **at the top** — the operator watches the thing they just scanned appear where their eye already is. |
-| Line row | Name · `qty × unitPrice` · line total, right-aligned. Red "Stok habis" chip when the product's stock ≤ 0. Tap → qty stepper. Swipe → delete. |
-| Bottom bar, fixed | **Total** in the largest type on the screen. Below it: a full-width **Scan** button and a **Bayar** button. Both reachable one-handed, in the bottom third. |
+| Camera | While scanning, a live camera panel above the lines, captioned with the last item read. Closes when Bayar is tapped, so goods left in view cannot scan into the next cart. |
+| Line row | Name · line total, right-aligned; below, `qty × unitPrice` and a `Stepper`. Warns "Stok habis" at stock ≤ 0, "Stok tinggal N" when qty exceeds stock. Tap the quantity → number pad. Swipe → delete. |
+| Bottom bar, fixed | **Total** in the largest type on the screen. Below it: **Cari Produk**, **Scan**, **Bayar**, reachable one-handed. Scan is prominent while the cart is empty, Bayar once it is not. |
 | Customer | Module 02's `ContactField`, labelled "Pelanggan", below the lines. On the **cart** screen, not the tender sheet — §3.9 puts attaching a customer in the ring-up flow, and the sheet's own contents list does not mention it. Optional, always (R-02-7). |
 | Empty state | "Scan barang untuk mulai" and the scan button. No illustration, no empty-state art. |
 
-**Tender sheet** — total, `Tunai | QRIS` segmented control, cash field with quick-pick chips, confirm. The `Pas` chip is first, then the R-04-9 round-ups ascending, matching §11's order.
-**Quantity stepper** — tapping a line opens a sheet with a `Stepper` bounded `0...9999`; 0 is reachable and removes the line, which the footer says plainly (R-04-16).
-**Success** — change due in the largest type the screen allows, or "Lunas — QRIS". Auto-dismiss 3 s.
-**Void sheet** — sale summary, required reason field, destructive confirm.
+**Tender sheet** — total, `Tunai | QRIS` segmented control, large tiles (`Uang Pas` first, then the R-04-9 round-ups ascending), a cash field formatted live, and one confirm button in thumb reach that names the amount ("Terima Rp 50.000"). No shortfall is shown until something is entered. A failed tender keeps the sheet open.
+**Quantity** — the row's `Stepper`, bounded `0...9999`; 0 removes the line (R-04-16).
+**Success** — change due in the largest type the screen allows, or "Lunas", with total and cash received.
+**Void sheet** — sale summary, reason presets plus "Lainnya", destructive confirm "Batalkan Transaksi". The way out reads "Kembali", never "Batal".
 
 Rules that are not negotiable:
 - Scan → line visible in **under 300 ms** (foundations §8). No animation may sit in that path.
 - Tender → empty cart in **under 1 second**.
-- Success haptic on line add (`.success`) and on tender complete (`.success`). Warning haptic on unknown barcode.
-- No modal may block scanning except the tender sheet itself.
+- Success haptic on every line add, repeats included and removals not (`.success`), and on tender complete (`.success`). Warning haptic on unknown barcode.
+- No modal may interrupt scanning on its own. The tender, product picker, and new-product sheets pause it because the operator opened them.
 
 ## 11. Worked examples
 

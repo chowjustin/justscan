@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The app's own text is Indonesian only. Declaring it is what makes the
+	     system's text (search, Cancel, accessibility) Indonesian too. -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>id</string>
+	</array>
 	<!-- CLOUDKIT_CHECKLIST.md Part 2. Without this, changes from another
 	     device only arrive on next launch, and CloudKit logs a client bug. -->
 	<key>UIBackgroundModes</key>

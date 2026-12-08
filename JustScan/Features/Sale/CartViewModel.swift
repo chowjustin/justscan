@@ -15,17 +15,10 @@ import Foundation
 @MainActor
 @Observable
 final class CartViewModel {
-    /// Where the "Tambah Produk Baru" banner sends the operator. The view owns
-    /// the navigation stack; this type only decides the destination.
-    enum Route: Hashable {
-        case newProduct(barcode: String)
-    }
-
-    /// What a scan did, so the view knows which haptic to fire (04 §10).
+    /// What a scanned code did to the cart.
     enum ScanOutcome: Equatable {
         case added
         case unknown
-        case cancelled
         case failed
     }
 
@@ -36,6 +29,19 @@ final class CartViewModel {
     private(set) var unknownBarcode: String?
 
     private(set) var errorMessage: String?
+
+    /// Whether the live camera is open above the cart (04 §10).
+    private(set) var isScannerOpen = false
+
+    /// The line the last add landed on, named on the camera panel so the
+    /// operator has confirmation without looking down the list.
+    private(set) var lastAddedID: UUID?
+
+    /// Haptic triggers (04 §10). Counters, not state: a second packet of the
+    /// same product must buzz too, and removing a line must not.
+    private(set) var addCount = 0
+    private(set) var unknownCount = 0
+    private(set) var saleCount = 0
 
     /// Set for exactly as long as the success screen is up (04 §3.6).
     private(set) var completedSale: Sale?
@@ -79,18 +85,65 @@ final class CartViewModel {
         (stockByProductID[productID] ?? 0) <= 0
     }
 
+    /// R-04-6: what to say on a line the shelf cannot cover, or nil. Never a
+    /// block — the goods are already in the customer's hand.
+    func stockWarning(for line: DraftLine) -> String? {
+        let stock = stockByProductID[line.productID] ?? 0
+        if stock <= 0 { return "Stok habis" }
+        return line.qty > stock ? "Stok tinggal \(stock)" : nil
+    }
+
+    func qty(of productID: UUID) -> Int {
+        draft.lines.first { $0.productID == productID }?.qty ?? 0
+    }
+
+    var lastAdded: DraftLine? {
+        draft.lines.first { $0.productID == lastAddedID }
+    }
+
+    var itemCount: Int { draft.lines.reduce(0) { $0 + $1.qty } }
+
+    /// A cash sale with change due stays up until the operator dismisses it:
+    /// they are counting notes and the figure must not leave mid-count. With
+    /// nothing to hand back the screen clears itself (04 §3.6).
+    var successDismissesItself: Bool {
+        (completedSale?.changeRp ?? 0) == 0
+    }
+
     // MARK: - Scanning
 
-    /// 04 §3, steps 2–6. One scan either grows the cart or explains why it
-    /// could not; it never opens a dialog and never loses what is already
-    /// there.
-    func scan() async -> ScanOutcome {
+    /// Opens the live camera, asking for permission at the moment the operator
+    /// asked for the thing that needs it.
+    func openScanner() async {
         errorMessage = nil
         do {
-            guard let code = try await scanner.scan() else { return .cancelled }
+            try await scanner.prepare()
+            isScannerOpen = true
+        } catch {
+            report(error)
+        }
+    }
 
+    func closeScanner() {
+        isScannerOpen = false
+    }
+
+    /// The camera went away after it opened.
+    func scannerBecameUnavailable() {
+        isScannerOpen = false
+        report(POSError.scannerUnavailable)
+    }
+
+    /// 04 §3, steps 2–6. One code either grows the cart or explains why it
+    /// could not; it never opens a dialog and never loses what is already
+    /// there.
+    @discardableResult
+    func handle(code: String) -> ScanOutcome {
+        errorMessage = nil
+        do {
             guard let product = try catalogue.findBy(barcode: code) else {
                 unknownBarcode = code                       // AC-04-2
+                unknownCount += 1
                 return .unknown
             }
 
@@ -103,13 +156,22 @@ final class CartViewModel {
         }
     }
 
-    /// R-04-2. The price is captured here, at scan time, and never re-read: the
-    /// line was quoted to the customer, so a price edited in another tab does
-    /// not change it (04 §8).
+    /// R-04-2. The price is captured here, when the item enters the cart, and
+    /// never re-read: the line was quoted to the customer, so a price edited in
+    /// another tab does not change it (04 §8).
     func add(_ product: Product) {
         stockByProductID[product.id] = product.stockQty
         draft.add(productID: product.id, name: product.name,
                   unitPriceRp: product.priceRp)
+        lastAddedID = product.id
+        addCount += 1
+    }
+
+    /// A product created from this screen goes straight into the cart the
+    /// operator was filling (04 §8).
+    func addCreated(_ product: Product) {
+        unknownBarcode = nil
+        add(product)
     }
 
     // MARK: - Editing
@@ -129,12 +191,19 @@ final class CartViewModel {
     }
 
     /// Discarding the cart. Nothing was persisted, so nothing is undone
-    /// (R-04-1). The customer stays attached — discarding what was scanned is
-    /// not the same as forgetting who is at the counter.
+    /// (R-04-1). The customer goes too: the field is hidden while the cart is
+    /// empty, so a customer left behind would attach, unseen, to whoever is
+    /// next at the counter.
     func discard() {
+        reset()
+    }
+
+    private func reset() {
         draft.clear()
         stockByProductID = [:]
         unknownBarcode = nil
+        lastAddedID = nil
+        customerField.detach()
     }
 
     // MARK: - Tender
@@ -154,11 +223,9 @@ final class CartViewModel {
                                           method: method,
                                           cashReceivedRp: cashReceivedRp,
                                           customer: customerField.ref)
-            draft.clear()
-            stockByProductID = [:]
-            unknownBarcode = nil
-            customerField.detach()
+            reset()
             completedSale = sale
+            saleCount += 1
             return true
         } catch {
             report(error)
@@ -167,15 +234,6 @@ final class CartViewModel {
     }
 
     // MARK: - Dismissal
-
-    /// The banner's "Tambah Produk Baru". Taking it discards the cart and
-    /// leaves the screen — the banner says so, because there is no
-    /// cart-preserving detour and building one is deferred (04 §8).
-    func addProductForUnknownBarcode() -> Route? {
-        guard let code = unknownBarcode else { return nil }
-        discard()
-        return .newProduct(barcode: code)
-    }
 
     func dismissUnknownBarcode() {
         unknownBarcode = nil

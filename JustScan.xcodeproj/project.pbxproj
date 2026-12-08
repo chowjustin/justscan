@@ -151,10 +151,10 @@
 				};
 			};
 			buildConfigurationList = D1A0E5D5303E885600E2F29E /* Build configuration list for PBXProject "JustScan" */;
-			developmentRegion = en;
+			developmentRegion = id;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				id,
 				Base,
 			);
 			mainGroup = D1A0E5D1303E885600E2F29E;

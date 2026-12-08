@@ -19,6 +19,21 @@ import VisionKit
 
 @MainActor
 enum BarcodeScanPresenter {
+    /// Exactly these four (R-01-6). Any other symbology is never recognised, so
+    /// it is never reported — the rule is enforced by not asking for it. Shared
+    /// with `LiveScannerView`.
+    static let symbologies: [VNBarcodeSymbology] = [.ean13, .ean8, .upce, .code128]
+
+    /// The trimmed code, or nil for anything that is not a readable barcode.
+    static func payload(_ item: RecognizedItem) -> String? {
+        guard case .barcode(let barcode) = item,
+              let code = barcode.payloadStringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !code.isEmpty
+        else { return nil }
+        return code
+    }
+
     /// Presents the scanner and resolves with the first code read, or nil if the
     /// operator cancelled. Cancelling is not an error (01 §3).
     static func present(from presenter: UIViewController) async -> String? {
@@ -31,12 +46,6 @@ enum BarcodeScanPresenter {
 
 @MainActor
 private final class BarcodeScanSession: NSObject, DataScannerViewControllerDelegate {
-    /// Exactly these four (R-01-6). Any other symbology is never recognised, so
-    /// it is never reported — the rule is enforced by not asking for it.
-    private static let symbologies: [VNBarcodeSymbology] = [
-        .ean13, .ean8, .upce, .code128
-    ]
-
     private var continuation: CheckedContinuation<String?, Never>?
     private var scanner: DataScannerViewController?
     /// Kept alive for the lifetime of the sheet — `DataScannerViewController`
@@ -51,7 +60,7 @@ private final class BarcodeScanSession: NSObject, DataScannerViewControllerDeleg
 
     func present(from presenter: UIViewController) {
         let scanner = DataScannerViewController(
-            recognizedDataTypes: [.barcode(symbologies: Self.symbologies)],
+            recognizedDataTypes: [.barcode(symbologies: BarcodeScanPresenter.symbologies)],
             qualityLevel: .balanced,
             recognizesMultipleItems: false,
             isHighFrameRateTrackingEnabled: false,
@@ -72,8 +81,14 @@ private final class BarcodeScanSession: NSObject, DataScannerViewControllerDeleg
         let navigation = UINavigationController(rootViewController: scanner)
         navigation.modalPresentationStyle = .fullScreen
 
-        presenter.present(navigation, animated: true) {
-            try? scanner.startScanning()
+        presenter.present(navigation, animated: true) { [weak self] in
+            do {
+                try scanner.startScanning()
+            } catch {
+                // A black screen that will never read anything is worse than
+                // returning to where the operator was.
+                self?.finish(with: nil)
+            }
         }
     }
 
@@ -84,7 +99,7 @@ private final class BarcodeScanSession: NSObject, DataScannerViewControllerDeleg
         didAdd addedItems: [RecognizedItem],
         allItems: [RecognizedItem]
     ) {
-        guard let code = addedItems.compactMap(Self.payload).first else { return }
+        guard let code = addedItems.compactMap(BarcodeScanPresenter.payload).first else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         finish(with: code)
     }
@@ -93,21 +108,21 @@ private final class BarcodeScanSession: NSObject, DataScannerViewControllerDeleg
 
     // MARK: - Teardown
 
-    private static func payload(_ item: RecognizedItem) -> String? {
-        guard case .barcode(let barcode) = item else { return nil }
-        return barcode.payloadStringValue
-    }
-
     /// Resolves the continuation exactly once and dismisses.
     private func finish(with code: String?) {
         guard let continuation else { return }
         self.continuation = nil
 
+        let presenting = scanner?.presentingViewController
         scanner?.stopScanning()
-        scanner?.presentingViewController?.dismiss(animated: true)
         scanner = nil
-
-        continuation.resume(returning: code)
         selfReference = nil
+
+        // Resumed only once the scanner is gone: the caller may present a sheet
+        // straight away, and UIKit drops a presentation made mid-dismissal.
+        guard let presenting else { return continuation.resume(returning: code) }
+        presenting.dismiss(animated: true) {
+            continuation.resume(returning: code)
+        }
     }
 }

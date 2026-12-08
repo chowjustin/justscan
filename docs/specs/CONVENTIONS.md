@@ -27,6 +27,7 @@ JustScan/
 ├── Models/                 # @Model types only. No logic.
 ├── Core/                   # shared, feature-agnostic
 │   ├── Money/ Time/ Barcode/ Errors/ Persistence/ Debug/
+│   ├── UI/                 # shared controls and button styles
 │   ├── Contacts/           # module 02 — the ONLY place importing Contacts
 │   └── Stock/              # owned by 03, lives here because 04 calls it
 ├── Features/
@@ -112,6 +113,11 @@ Uniqueness lives in the repository. `ProductRepository.findBy(barcode:)` before 
 | Screen container | `NavigationStack`, large title |
 | Injecting an `@Observable` | `.environment(value)` → `@Environment(Type.self)`. **No hand-rolled `EnvironmentKey`.** |
 | Money on screen | `Rp.format(_:)`, never string interpolation |
+| Money typed in | `RupiahField` |
+| Primary / secondary action | `primaryActionStyle()` / `secondaryActionStyle()`, pinned with `bottomActionBar` |
+| An error | `errorAlert`, which offers "Buka Pengaturan" when the camera is the problem |
+| Creating or editing a record | A sheet with Batal and Simpan. Pushing is for navigating to something that exists. |
+| A quantity typed in | An **empty**, focused field. A prefilled one turns a typed 24 into 124. |
 | A dismissable sheet | A visible system Cancel button. Never a modal the operator can be trapped in. |
 
 Dynamic Type is supported everywhere; the sale screen must stay usable at XL sizes. **Portrait only, iPhone only.**

@@ -24,6 +24,10 @@ final class ProductFormViewModel {
     var name: String
     var priceRp: Int
 
+    /// What is on the shelf right now. New products only: after that a quantity
+    /// changes through the ledger and nowhere else (R-03-6).
+    var openingQty: Int?
+
     /// Shown, never editable (03 §10). A code is the identity a scan resolves,
     /// so it is fixed at creation — `CatalogueServicing.update` has no barcode
     /// parameter by design.
@@ -57,6 +61,23 @@ final class ProductFormViewModel {
             self.barcode = product.barcode
             self.supplierField = ContactFieldViewModel(contacts: contacts,
                                                        ref: product.supplier)
+        }
+    }
+
+    var isNew: Bool {
+        if case .create = mode { return true }
+        return false
+    }
+
+    /// Whether closing the form would throw away something the operator typed.
+    var hasChanges: Bool {
+        switch mode {
+        case .create:
+            return !name.isEmpty || priceRp != 0 || openingQty != nil
+                || supplierField.ref != nil
+        case .edit(let product):
+            return name != product.name || priceRp != product.priceRp
+                || supplierField.ref != product.supplier
         }
     }
 
@@ -103,7 +124,8 @@ final class ProductFormViewModel {
             case .create:
                 return try catalogue.create(name: name, priceRp: priceRp,
                                             barcode: barcode,
-                                            supplier: supplierField.ref)
+                                            supplier: supplierField.ref,
+                                            openingQty: openingQty ?? 0)
             case .edit(let product):
                 try catalogue.update(product, name: name, priceRp: priceRp,
                                      supplier: supplierField.ref)

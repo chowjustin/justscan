@@ -29,7 +29,13 @@ Single operator, no auth (foundations §3). No permission matrix in this or any 
 2. In DEBUG, if the store is empty, `SeedService.load()` runs (foundations §9).
 3. Tab shell appears with **Jual** (Sale) selected by default — the cashier screen is the app's home, not the catalogue.
 
-**Scan a barcode (Operator)**
+**Scan continuously (Operator) — Jual**
+1. Caller invokes `ScannerService.prepare()`, which asks for the camera if it has not been asked, and throws `scannerUnavailable` if it cannot be used. Permission is asked **before** `DataScannerViewController.isAvailable` is read.
+2. The screen shows `LiveScannerView`, which stays open and reports every code as a plain `String`.
+3. A code that flickers in view is **one** scan. The same code counts again only after a full second out of view (`ScanDebouncer`).
+4. Scanning runs only while the view is on screen and not paused: a tab switch, a sheet, or backgrounding releases the camera.
+
+**Scan one barcode (Operator) — Produk**
 1. Caller invokes `ScannerService.scan()`.
 2. Camera permission is checked. Denied or unsupported device → throw `scannerUnavailable`.
 3. `DataScannerViewController` presents, restricted to the symbologies in R-01-6.
@@ -94,7 +100,10 @@ extension BarcodeKind {
     static func of(_ raw: String) -> BarcodeKind
 }
 
+struct LiveScannerView: View { /* isPaused, onCode: (String) -> Void, onUnavailable */ }
+
 protocol ScannerServicing {
+    func prepare() async throws            // asks for the camera; throws scannerUnavailable
     func scan() async throws -> String?    // nil == operator cancelled
 }
 
@@ -115,7 +124,7 @@ enum POSError: Error, Equatable { /* foundations §7 */ }
 
 ## 8. Edge cases
 
-- **Camera permission denied.** `scan()` throws `scannerUnavailable`. The caller shows a message with a "Buka Pengaturan" button. The app remains fully usable — every screen that scans also has a manual path.
+- **Camera permission denied.** `scan()` throws `scannerUnavailable`. The caller shows a message with a "Buka Pengaturan" button. The app remains fully usable — every screen that scans also has a manual path: "Cari Produk" on Jual, + on Produk.
 - **Device does not support DataScanner** (pre-A12). Same error, same handling. Never crash.
 - **Scanner returns a string with whitespace or a trailing newline.** Trimmed before returning.
 - **Operator scans while a scan is already presenting.** The second call returns `nil` immediately; scans do not queue.
@@ -128,6 +137,7 @@ Replaces the template's API surface: this app has no HTTP layer.
 | Type | Method | Purpose | Errors |
 |---|---|---|---|
 | `ScannerServicing` | `scan() async throws -> String?` | Present scanner, return one code | `scannerUnavailable` |
+| `ScannerServicing` | `prepare() async throws` | Make the camera usable before `LiveScannerView` | `scannerUnavailable` |
 | `Rp` | `format(_:) -> String` | Display a money amount | — |
 | `BarcodeKind` | `of(_:) -> BarcodeKind` | Classify a scanned string | — |
 | `JakartaDay` | `startOfDay(_:)` / `endOfDay(_:)` / `range(of:)` | The only day-boundary helper. Nothing else computes days. | — |
@@ -145,7 +155,8 @@ Three tabs, in this order, **Jual** selected on launch:
 
 - System fonts. Dynamic Type supported; the sale screen must stay usable at XL sizes.
 - Portrait only. This is a phone on a counter, not an iPad.
-- The scanner presents as a full-screen sheet with a visible Cancel button. Never a modal the operator can be trapped in.
+- The **single-code** scanner presents as a full-screen sheet with a visible Cancel button. Never a modal the operator can be trapped in.
+- The app declares `id` as its only localization, so the system's own text (search, Cancel, accessibility) is Indonesian too.
 - All operator-facing text is Indonesian. Code, comments, and identifiers are English.
 
 ## 11. Worked examples

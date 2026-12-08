@@ -18,7 +18,18 @@ final class ProductListViewModel {
     enum Route: Hashable {
         case detail(Product)
         case newProduct(barcode: String?)
-        case edit(Product)
+    }
+
+    /// Which shelf the list shows.
+    enum StockFilter: CaseIterable, Hashable {
+        case all, outOfStock
+
+        var label: String {
+            switch self {
+            case .all:        return "Semua Produk"
+            case .outOfStock: return "Stok Habis"
+            }
+        }
     }
 
     private(set) var products: [Product] = []
@@ -27,7 +38,11 @@ final class ProductListViewModel {
     /// Bound to `.searchable`. The view calls `load()` when it changes.
     var query: String = ""
 
-    var isEmpty: Bool { products.isEmpty && query.isEmpty }
+    /// Bound to the filter menu. The view calls `load()` when it changes.
+    var filter: StockFilter = .all
+
+    /// An empty **catalogue** — not a search or a filter that matched nothing.
+    var isEmpty: Bool { products.isEmpty && query.isEmpty && filter == .all }
 
     private let catalogue: CatalogueServicing
     private let scanner: ScannerServicing
@@ -39,7 +54,8 @@ final class ProductListViewModel {
 
     func load() {
         do {
-            products = try catalogue.search(query)
+            let found = try catalogue.search(query)
+            products = filter == .outOfStock ? found.filter { $0.stockQty <= 0 } : found
         } catch {
             products = []
             report(error)

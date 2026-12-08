@@ -5,10 +5,9 @@
 //  The Jual tab — the app's home screen, and the one that never navigates away
 //  from itself during a normal sale (04 §1, §10).
 //
-//  Layout is fixed and vertical: lines at the top with the newest first, and a
-//  bottom bar carrying the total in the largest type on the screen plus the two
-//  buttons that matter. Both sit in the bottom third, reachable one-handed at a
-//  counter.
+//  Top to bottom: the live camera while it is open, the cart with the newest
+//  line first, and the total with every action in the bottom third, reachable
+//  one-handed at a counter.
 //
 //  No SwiftData, no @Query, no arithmetic. Money renders through `Rp.format`.
 //
@@ -18,13 +17,14 @@ import SwiftUI
 struct CartView: View {
     private let container: AppContainer
     @State private var model: CartViewModel
-    @State private var path: [CartViewModel.Route] = []
-    @State private var isScanning = false
-    @State private var isTendering = false
+    @State private var isPaying = false
+    @State private var isPicking = false
     @State private var isConfirmingDiscard = false
+    @State private var newBarcode: UnknownBarcode?
     @State private var editingLine: DraftLine?
-    @State private var lastScan: CartViewModel.ScanOutcome?
-    @State private var tenderCount = 0
+    @State private var qtyText = ""
+
+    @Environment(\.scenePhase) private var scenePhase
 
     init(container: AppContainer) {
         self.container = container
@@ -37,60 +37,87 @@ struct CartView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             VStack(spacing: 0) {
+                if model.isScannerOpen { scannerPanel }
                 if let code = model.unknownBarcode {
                     UnknownBarcodeBanner(
                         barcode: code,
-                        willDiscardCart: !model.isEmpty,
-                        onAdd: addProductForUnknownBarcode,
+                        onAdd: { newBarcode = UnknownBarcode(code: code) },
                         onDismiss: model.dismissUnknownBarcode
                     )
                 }
-
                 cart
-                bottomBar
             }
+            .animation(.snappy, value: model.isScannerOpen)
+            .animation(.snappy, value: model.unknownBarcode)
+            .background(Color(.systemGroupedBackground))
+            // The quantity alert's keyboard must not shove the cart around.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .bottomActionBar { actionBar }
             .navigationTitle("Jual")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .navigationDestination(for: CartViewModel.Route.self, destination: destination)
-            .sheet(item: $editingLine) { line in
-                LineQuantitySheet(line: line) { model.setQty($0, for: line.productID) }
+            .sheet(isPresented: $isPaying, onDismiss: model.dismissSuccess) {
+                PaymentSheet(model: model)
             }
-            .sheet(isPresented: $isTendering) {
-                // 04 §10: the only modal permitted to block scanning.
-                TenderSheet(totalRp: model.totalRp) { method, cashReceivedRp in
-                    if model.tender(method: method, cashReceivedRp: cashReceivedRp) {
-                        tenderCount += 1
+            .sheet(isPresented: $isPicking) {
+                ProductPickerSheet(cart: model, container: container)
+            }
+            .sheet(item: $newBarcode) { unknown in
+                ProductFormView(
+                    mode: .create(barcode: unknown.code),
+                    container: container,
+                    onSaved: { product, _ in model.addCreated(product) },
+                    onShowExisting: { model.addCreated($0) }
+                )
+            }
+            .alert("Ubah Jumlah",
+                   isPresented: Binding(get: { editingLine != nil },
+                                        set: { if !$0 { editingLine = nil } }),
+                   presenting: editingLine) { line in
+                TextField("\(line.qty)", text: $qtyText)
+                    .keyboardType(.numberPad)
+                Button("Batal", role: .cancel) { }
+                Button("Simpan") {
+                    if let qty = Int(qtyText) {
+                        model.setQty(min(qty, CartLineRow.maxQty), for: line.productID)
                     }
                 }
+            } message: { line in
+                Text(line.name)
             }
-            .fullScreenCover(item: successBinding) { sale in
-                PaymentSuccessView(sale: sale, onDismiss: model.dismissSuccess)
-            }
-            .confirmationDialog("Buang keranjang?", isPresented: $isConfirmingDiscard,
-                                titleVisibility: .visible) {
-                Button("Buang", role: .destructive) { model.discard() }
-                Button("Batal", role: .cancel) { }
-            } message: {
-                Text("Semua barang di keranjang akan dihapus.")
-            }
-            .alert(
-                "Tidak bisa melanjutkan",
-                isPresented: Binding(get: { model.errorMessage != nil },
-                                     set: { if !$0 { model.dismissError() } })
-            ) {
-                Button("Tutup", role: .cancel) { model.dismissError() }
-            } message: {
-                Text(model.errorMessage ?? "")
-            }
+            // The payment sheet shows its own errors; two alerts on one state
+            // would fight over who presents.
+            .errorAlert("Tidak bisa melanjutkan",
+                        message: isPaying ? nil : model.errorMessage,
+                        onDismiss: model.dismissError)
             // 04 §10: success on line add and on tender complete, warning on an
             // unknown barcode.
-            .sensoryFeedback(.success, trigger: model.lines.count)
-            .sensoryFeedback(.success, trigger: tenderCount)
-            .sensoryFeedback(.warning, trigger: model.unknownBarcode)
+            .sensoryFeedback(.success, trigger: model.addCount)
+            .sensoryFeedback(.success, trigger: model.saleCount)
+            .sensoryFeedback(.warning, trigger: model.unknownCount)
+            .onChange(of: model.addCount) { announceLastAdded() }
         }
+    }
+
+    // MARK: - Camera
+
+    private var scannerPanel: some View {
+        LiveScannerView(
+            isPaused: isPaying || isPicking || newBarcode != nil || scenePhase != .active,
+            onCode: { model.handle(code: $0) },
+            onUnavailable: model.scannerBecameUnavailable
+        )
+        .frame(height: 220)
+        .overlay(alignment: .bottom) {
+            ScannerCaption(line: model.lastAdded)
+                .padding(10)
+        }
+        .clipShape(.rect(cornerRadius: 24))
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     // MARK: - Cart
@@ -101,22 +128,24 @@ struct CartView: View {
             ContentUnavailableView {
                 Label("Keranjang kosong", systemImage: "cart")
             } description: {
-                Text("Scan barang untuk mulai.")
+                Text("Scan barang, atau cari namanya kalau tidak ada barcode.")
             }
             .frame(maxHeight: .infinity)
         } else {
             List {
                 Section {
                     ForEach(model.lines, id: \.productID) { line in
-                        Button {
-                            editingLine = line
-                        } label: {
-                            CartLineRow(line: line,
-                                        isOutOfStock: model.isOutOfStock(productID: line.productID))
-                        }
-                        .buttonStyle(.plain)
+                        CartLineRow(
+                            line: line,
+                            stockWarning: model.stockWarning(for: line),
+                            onQty: { model.setQty($0, for: line.productID) },
+                            onEditQty: {
+                                qtyText = ""
+                                editingLine = line
+                            }
+                        )
                         .swipeActions(edge: .trailing) {
-                            Button("Hapus", role: .destructive) {
+                            Button("Hapus", systemImage: "trash", role: .destructive) {
                                 model.remove(productID: line.productID)
                             }
                         }
@@ -130,122 +159,147 @@ struct CartView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 12, for: .scrollContent)
+            .animation(.snappy, value: model.lines.map(\.productID))
         }
     }
 
     // MARK: - Bottom bar
 
-    private var bottomBar: some View {
+    private var actionBar: some View {
         VStack(spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Total")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(Rp.format(model.totalRp))
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
-                    .minimumScaleFactor(0.4)
-                    .lineLimit(1)
-                    .monospacedDigit()
-                    .accessibilityLabel("Total \(Rp.format(model.totalRp))")
+            if !model.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(model.itemCount) barang")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Rp.format(model.totalRp))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .minimumScaleFactor(0.4)
+                        .lineLimit(1)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: model.totalRp)
+                        .accessibilityLabel("Total \(Rp.format(model.totalRp))")
+                }
             }
 
-            Button(action: scan) {
-                Label("Scan", systemImage: "barcode.viewfinder")
-                    .font(.title3.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 30)
+            // Side by side normally; stacked when large type would truncate.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    searchButton.labelStyle(.iconOnly)
+                    scanButton
+                    payButton
+                }
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        searchButton.labelStyle(.iconOnly)
+                        scanButton
+                    }
+                    payButton
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(isScanning)
-
-            Button {
-                isTendering = true
-            } label: {
-                Text("Bayar")
-                    .font(.title3.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 30)
-            }
-            .buttonStyle(.bordered)
-            // R-04-7's guard lives in the service; this is the courtesy.
-            .disabled(!model.canTender)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 12)
-        .background(.bar)
+    }
+
+    private var searchButton: some View {
+        Button {
+            isPicking = true
+        } label: {
+            Label("Cari produk", systemImage: "magnifyingglass")
+                .font(.headline)
+        }
+        .secondaryActionStyle()
+    }
+
+    private var scanButton: some View {
+        Button {
+            if model.isScannerOpen {
+                model.closeScanner()
+            } else {
+                Task { await model.openScanner() }
+            }
+        } label: {
+            Label(model.isScannerOpen ? "Tutup" : "Scan",
+                  systemImage: model.isScannerOpen ? "xmark" : "barcode.viewfinder")
+                .font(.headline)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(maxWidth: .infinity)
+        }
+        // Scanning is the next step until there is something to pay for.
+        .actionStyle(isPrimary: model.isEmpty && !model.isScannerOpen)
+    }
+
+    private var payButton: some View {
+        Button {
+            // Released here so goods still lying in view cannot scan themselves
+            // into the next customer's cart.
+            model.closeScanner()
+            isPaying = true
+        } label: {
+            Text("Bayar")
+                .font(.headline)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(maxWidth: .infinity)
+        }
+        .actionStyle(isPrimary: model.canTender)
+        // R-04-7's guard lives in the service; this is the courtesy.
+        .disabled(!model.canTender)
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("Buang", role: .destructive) { isConfirmingDiscard = true }
-                // Only offered when there is something to discard (04 §3.8).
-                .disabled(model.isEmpty)
+        // Only offered when there is something to discard (04 §3.8).
+        if !model.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Buang keranjang", systemImage: "trash") {
+                    isConfirmingDiscard = true
+                }
+                .confirmationDialog("Buang keranjang?", isPresented: $isConfirmingDiscard,
+                                    titleVisibility: .visible) {
+                    Button("Buang", role: .destructive) { model.discard() }
+                    Button("Batal", role: .cancel) { }
+                } message: {
+                    Text("Semua barang di keranjang akan dihapus.")
+                }
+            }
         }
     }
 
-    // MARK: - Actions
-
-    private func scan() {
-        guard !isScanning else { return }
-        isScanning = true
-        Task {
-            defer { isScanning = false }
-            lastScan = await model.scan()
-        }
-    }
-
-    private func addProductForUnknownBarcode() {
-        guard let route = model.addProductForUnknownBarcode() else { return }
-        path.append(route)
-    }
-
-    /// `Sale` is a reference type without `Identifiable` conformance in the
-    /// model layer, so the cover is driven by a small wrapper rather than by
-    /// adding presentation concerns to a `@Model`.
-    private var successBinding: Binding<CompletedSale?> {
-        Binding(
-            get: { model.completedSale.map(CompletedSale.init) },
-            set: { if $0 == nil { model.dismissSuccess() } }
-        )
-    }
-
-    @ViewBuilder
-    private func destination(for route: CartViewModel.Route) -> some View {
-        switch route {
-        case .newProduct(let barcode):
-            // 04 §8: the cart is already discarded by the time we get here, and
-            // the banner said so. Saving returns to the empty cart, ready to
-            // scan the product that was just created.
-            ProductFormView(
-                mode: .create(barcode: barcode),
-                container: container,
-                onSaved: { _ in path.removeAll() },
-                onShowExisting: { _ in path.removeAll() }
-            )
-        }
+    /// The camera panel's caption, for an operator who cannot see it.
+    private func announceLastAdded() {
+        guard let line = model.lastAdded else { return }
+        AccessibilityNotification.Announcement("\(line.name), jumlah \(line.qty)").post()
     }
 }
 
-/// Identity for the success cover.
-///
-/// `nonisolated` because the target builds with `SWIFT_DEFAULT_ACTOR_ISOLATION
-/// = MainActor`, which would otherwise put this initialiser on the main actor —
-/// and `Binding(get:set:)` calls its getter from a synchronous *nonisolated*
-/// context. The wrapper reads one `UUID` off a value it was handed and touches
-/// nothing else, so it has no isolation to need.
-private nonisolated struct CompletedSale: Identifiable {
-    let sale: Sale
-    var id: UUID { sale.id }
-
-    init(_ sale: Sale) { self.sale = sale }
+/// Identity for the new-product sheet.
+private struct UnknownBarcode: Identifiable {
+    let code: String
+    var id: String { code }
 }
 
-private extension View {
-    func fullScreenCover(
-        item: Binding<CompletedSale?>,
-        @ViewBuilder content: @escaping (Sale) -> some View
-    ) -> some View {
-        fullScreenCover(item: item) { wrapper in content(wrapper.sale) }
+/// What the camera just read, or what it is waiting for.
+private struct ScannerCaption: View {
+    let line: DraftLine?
+
+    var body: some View {
+        Group {
+            if let line {
+                Label("\(line.name) · \(line.qty)", systemImage: "checkmark.circle.fill")
+            } else {
+                Label("Arahkan kamera ke barcode", systemImage: "barcode.viewfinder")
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: .capsule)
+        .accessibilityHidden(true)      // announced instead
     }
 }
 
@@ -253,7 +307,6 @@ private extension View {
 /// operator can keep scanning.
 private struct UnknownBarcodeBanner: View {
     let barcode: String
-    let willDiscardCart: Bool
     let onAdd: () -> Void
     let onDismiss: () -> Void
 
@@ -261,86 +314,38 @@ private struct UnknownBarcodeBanner: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "questionmark.circle.fill")
                 .foregroundStyle(.orange)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Produk tidak dikenal")
-                    .font(.subheadline.weight(.semibold))
-                Text(barcode)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Produk tidak dikenal")
+                        .font(.subheadline.weight(.semibold))
+                    Text(barcode)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
                 Button("Tambah Produk Baru", action: onAdd)
                     .font(.subheadline.weight(.semibold))
-
-                if willDiscardCart {
-                    // 04 §8 requires the banner to say this out loud.
-                    Text("Keranjang akan dikosongkan kalau kamu menambah produk sekarang.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                    .buttonStyle(.bordered)
             }
 
             Spacer(minLength: 0)
 
             Button(action: onDismiss) {
-                Image(systemName: "xmark.circle.fill")
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .padding([.top, .trailing], -12)
             .accessibilityLabel("Tutup pemberitahuan")
         }
         .padding()
-        .background(Color.orange.opacity(0.12))
+        .background(Color.orange.opacity(0.15), in: .rect(cornerRadius: 24))
+        .padding(.horizontal)
+        .padding(.top, 12)
     }
-}
-
-/// 04 §10: tapping a line opens a quantity stepper. Setting it to zero removes
-/// the line (R-04-16), which the sheet says plainly.
-private struct LineQuantitySheet: View {
-    let line: DraftLine
-    let onConfirm: (Int) -> Void
-
-    @State private var qty: Int
-    @Environment(\.dismiss) private var dismiss
-
-    init(line: DraftLine, onConfirm: @escaping (Int) -> Void) {
-        self.line = line
-        self.onConfirm = onConfirm
-        _qty = State(initialValue: line.qty)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Stepper("Jumlah: \(qty)", value: $qty, in: 0...9_999)
-                        .monospacedDigit()
-                } header: {
-                    Text(line.name)
-                } footer: {
-                    Text(qty < 1
-                         ? "Jumlah 0 akan menghapus barang ini dari keranjang."
-                         : "Subtotal \(Rp.format(line.unitPriceRp * qty))")
-                }
-            }
-            .navigationTitle("Ubah Jumlah")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Batal", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Simpan") {
-                        onConfirm(qty)
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-
-extension DraftLine: Identifiable {
-    var id: UUID { productID }
 }

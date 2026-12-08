@@ -4,8 +4,8 @@ Read this file **first** at the start of every session. Update it at the end of 
 
 ## Current
 
-- **Active module:** 05 History — **done, 9/9**
-- **Session goal:** 05 History ✅
+- **Active:** UX overhaul across 01, 03, 04, 05 (2026-12-08, D-20…D-24) — **done, pending a real-device camera check**
+- **Last module:** 05 History — **done, 9/9**
 - **Next up:** the golden path gate, then the three ADRs and polish. **No modules remain.**
 
 ## Status
@@ -96,6 +96,10 @@ Budget the remaining days for polish, the three ADRs, and the golden path run �
 | — | `ContactService.access(for:)` handles `.limited` explicitly | iOS 18 added a known case to `CNAuthorizationStatus`, so `@unknown default` no longer covered it and the compiler warned. It maps to `.granted`, which is what the `@unknown default` already did and what `ContactAccess.granted`'s own doc comment describes — a contact outside the granted set reads as gone, which `resolve` already returns nil for (R-02-4). Behaviour unchanged; the intent is now stated. | No — 02 §5 already documents `.granted` as covering limited access |
 | — | `CompletedSale` in `CartView.swift` is `nonisolated` | The target builds with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, which put the wrapper's initialiser on the main actor while `Binding(get:set:)` calls its getter from a synchronous nonisolated context. The wrapper reads one `UUID` off a value handed to it, so it has no isolation to need. | No — presentation detail, behaviour unchanged |
 
+| UX | Views gained a shared `Core/UI/` (`ActionStyles`, `ErrorAlert`, `RupiahField`) | Two or more features depend on each, which is the whole test for `Core/`. | Yes — `STRUCTURE.md` |
+| UX | `CatalogueService` takes a `StockServicing` | Opening stock must land in the same `save()` as its product, and only `StockService` may write a quantity — so it is staged, as 04 does. `create` also rolls back on a failed save, which it did not before. | Yes — 03 §3, §7 |
+| UX | `ProductListView` uses an inline title | The always-visible search drawer suppresses the large title on current iOS. | No — presentation |
+
 Record every deviation here the moment it happens. An undocumented deviation is how a codebase stops matching its spec.
 
 ## Open questions raised during build
@@ -140,6 +144,8 @@ Per `CONVENTIONS.md` §Testing, every rule gets a test or a written note saying 
 | R-05-8 / AC-05-9 (no `save()`, no `insert(`, no `ModelContext` in `Features/History/`) | The rule's own wording is "Grep is the test" — it is not a runtime behaviour. | `grep -rn "save(\|insert(\|ModelContext\|import SwiftData" JustScan/Features/History/` — one hit, and it is the comment at `HistoryViewModel.swift:10` saying the folder does none of these. Made structurally true rather than remembered: the folder holds no service and no repository, so there is nothing there that *could* write. |
 | The three module-05 screens (`HistoryView`, `SaleDetailView`, `SaleRow`) | Views are never tested (CONVENTIONS §Testing). | Every decision they render is a ViewModel decision and is pinned: scope, day boundary, grouping, paging, which subtotal is honest, which empty string, whether **Batalkan** appears, and whether the cash rows do. The screens compile and the Riwayat tab is wired in `RootTabView`; the on-screen pass is manual. |
 | The scanner and picker paths in `CartView` | Same as AC-01-4/5 and AC-02-1/2: the camera and the contact picker need a device and a human. | `CartViewModelTests` drives every one of those decisions through `FakeScannerService` and `FakeContactService`; the ViewModel cannot tell the difference. The screen itself was launched in the simulator and its empty state, total, and disabled `Bayar`/`Buang` verified by eye. |
+
+| `LiveScannerView` and its camera lifetime | The simulator has no camera. | `ScanDebouncerTests` pins the repeat-scan rule and `CartViewModelTests` everything a code does. **Open: needs one pass on a device** — fresh-install permission prompt, scan speed, repeat scans, camera release on tab switch. |
 
 ## Conventions added this build
 

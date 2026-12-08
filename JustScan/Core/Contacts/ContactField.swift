@@ -32,9 +32,12 @@ struct ContactField: View {
             Button {
                 Task { await viewModel.pick() }
             } label: {
-                LabeledContent(label) {
-                    Label("Pilih dari Kontak", systemImage: "person.crop.circle.badge.plus")
-                        .labelStyle(.titleAndIcon)
+                LabeledContent {
+                    Text("Pilih dari Kontak")
+                        .foregroundStyle(.tint)
+                } label: {
+                    Text(label)
+                        .foregroundStyle(Color.primary)
                 }
             }
 
